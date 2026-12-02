@@ -7,6 +7,8 @@ import { ChevronRight } from "lucide-react";
 const SEGMENT_LABELS: Record<string, string> = {
   campaigns: "Campaigns",
   settings: "Settings",
+  intelligence: "ICP Intelligence",
+  prompts: "Prompt Studio",
 };
 
 function resolveSegmentLabel(segment: string, previousSegment?: string): string {

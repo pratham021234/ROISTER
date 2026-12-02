@@ -28,6 +28,7 @@ import type { CampaignDetailData } from "@/features/campaigns/server/campaign-se
 import type { CampaignStatus, IcpExtractionStatus, ImportJobStatus } from "@/types";
 import { FileDropzone } from "./file-dropzone";
 import { LeadsPreviewTable } from "./leads-preview-table";
+import { CampaignSubnav } from "./campaign-subnav";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -306,6 +307,8 @@ export function CampaignDetailWorkspace({
             </Badge>
           }
         />
+
+        <CampaignSubnav campaignId={campaign.id} activeTab="overview" />
       </div>
 
       {!storageConfigured && (
@@ -455,6 +458,17 @@ export function CampaignDetailWorkspace({
                     {activeIcp.extraction.extractedTextPreview}
                     {activeIcp.extraction.characterCount > 1200 ? "\n…" : ""}
                   </pre>
+                )}
+
+                {activeIcp.extraction?.status === "EXTRACTED" && (
+                  <div className="flex justify-end pt-1">
+                    <Link
+                      href={`/campaigns/${campaign.id}/intelligence`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--accent-primary)]/30 bg-[var(--accent-primary-soft)] px-3 text-xs font-medium text-[var(--accent-primary-hover)] hover:opacity-90"
+                    >
+                      Open ICP Intelligence
+                    </Link>
+                  </div>
                 )}
               </div>
             )}

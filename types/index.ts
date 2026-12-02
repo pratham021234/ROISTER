@@ -16,6 +16,17 @@ export type ImportJobStatus = "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "
 export type LeadPreprocessingStatus =
   "VALID" | "REJECTED_BLANK_EMAIL" | "REJECTED_MALFORMED_EMAIL" | "REJECTED_DUPLICATE_EMAIL";
 
+export type IcpAnalysisStatus =
+  "NOT_STARTED" | "PROCESSING" | "REVIEW_REQUIRED" | "APPROVED" | "FAILED";
+
+export type EvaluationPromptType = "COMPANY_FIT" | "TITLE_FIT";
+
+export type PromptGenerationSource = "AI_GENERATED" | "USER_EDITED" | "RESTORED";
+
+export type PromptVersionStatus = "DRAFT" | "APPROVED" | "ARCHIVED";
+
+export type PromptTestStatus = "COMPLETED" | "FAILED";
+
 export type ProcessingStage =
   | "csv_import"
   | "icp_extraction"

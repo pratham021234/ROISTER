@@ -57,7 +57,7 @@ export interface ImportPersistencePort {
     detectedHeaders?: string[],
     headerMapping?: HeaderMapping
   ): Promise<void>;
-  getExistingValidEmails(campaignId: string): Promise<Set<string>>;
+  getExistingValidEmails(importJobId: string): Promise<Set<string>>;
   isBatchCompleted(idempotencyKey: string): Promise<boolean>;
   persistBatch(input: ImportBatchPersistenceInput): Promise<{ skipped: boolean }>;
   recordBatchFailure(
@@ -132,10 +132,10 @@ export function createPrismaImportPersistence(): ImportPersistencePort {
       ]);
     },
 
-    async getExistingValidEmails(campaignId) {
+    async getExistingValidEmails(importJobId) {
       const existing = await db.lead.findMany({
         where: {
-          campaignId,
+          importJobId,
           preprocessingStatus: "VALID",
           emailNormalized: { not: null },
         },
@@ -347,6 +347,16 @@ export interface RunImportJobResult {
  */
 export async function runCsvImportPipeline(input: RunImportJobInput): Promise<RunImportJobResult> {
   const { job, stream, persistence } = input;
+  if (job.status === "COMPLETED") {
+    return {
+      totalRows: 0,
+      totalBatches: 0,
+      batchesPersisted: 0,
+      batchesSkipped: 0,
+      lastCompletedCheckpoint: job.lastCompletedCheckpoint,
+    };
+  }
+
   const lockId = crypto.randomUUID();
   const acquired = await persistence.acquireLock(job.id, lockId, LOCK_LEASE_MS);
 
@@ -359,7 +369,7 @@ export async function runCsvImportPipeline(input: RunImportJobInput): Promise<Ru
   let lastCheckpoint = job.lastCompletedCheckpoint;
 
   try {
-    const seenEmails = await persistence.getExistingValidEmails(job.campaignId);
+    const seenEmails = await persistence.getExistingValidEmails(job.id);
     let resolvedHeaderMapping: HeaderMapping = job.headerMapping ?? {};
 
     const streamResult = await streamCsvInBatches(stream, {

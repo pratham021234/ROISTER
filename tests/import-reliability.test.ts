@@ -10,6 +10,7 @@ import type { ImportJobStatus } from "@/types";
 
 function createInMemoryPersistence(options?: { failOnBatchNumberOnce?: number }) {
   let lockId: string | null = null;
+  let lockExpiresAt = 0;
   let status: ImportJobStatus = "PENDING";
   let lastCheckpoint = 0;
   let totalRows = 0;
@@ -19,27 +20,30 @@ function createInMemoryPersistence(options?: { failOnBatchNumberOnce?: number })
   let failedOnce = false;
 
   const completedBatches = new Set<string>();
-  const leadsByRow = new Map<number, { emailNormalized: string | null; status: string }>();
+  const leadsByRow = new Map<string, { emailNormalized: string | null; status: string }>();
   const batchErrors: Array<{ batchNumber: number; message: string }> = [];
 
   const port: ImportPersistencePort = {
-    async acquireLock(_jobId, nextLockId) {
-      if (lockId !== null) return false;
+    async acquireLock(_jobId, nextLockId, leaseMs) {
+      const now = Date.now();
+      if (lockId !== null && lockExpiresAt > now) return false;
       lockId = nextLockId;
+      lockExpiresAt = now + leaseMs;
       return true;
     },
     async releaseLock(_jobId, currentLockId) {
       if (lockId === currentLockId) {
         lockId = null;
+        lockExpiresAt = 0;
       }
     },
     async markRunning() {
       status = "RUNNING";
     },
-    async getExistingValidEmails() {
+    async getExistingValidEmails(importJobId) {
       const set = new Set<string>();
-      for (const lead of leadsByRow.values()) {
-        if (lead.status === "VALID" && lead.emailNormalized) {
+      for (const [key, lead] of leadsByRow.entries()) {
+        if (key.startsWith(`${importJobId}:`) && lead.status === "VALID" && lead.emailNormalized) {
           set.add(lead.emailNormalized);
         }
       }
@@ -59,8 +63,9 @@ function createInMemoryPersistence(options?: { failOnBatchNumberOnce?: number })
       }
 
       for (const lead of input.leads) {
-        if (!leadsByRow.has(lead.sourceRowNumber)) {
-          leadsByRow.set(lead.sourceRowNumber, {
+        const key = `${input.importJobId}:${lead.sourceRowNumber}`;
+        if (!leadsByRow.has(key)) {
+          leadsByRow.set(key, {
             emailNormalized: lead.emailNormalized,
             status: lead.preprocessingStatus,
           });
@@ -228,5 +233,44 @@ describe("Import reliability, checkpoint recovery, and batch idempotency", () =>
         persistence: sim.port,
       })
     ).rejects.toThrowError(ImportConcurrencyError);
+  });
+
+  it("allows recovery after a worker lock expires and isolates duplicate detection per import job", async () => {
+    const csvBuffer = makeCsvBuffer(2);
+    const sim = createInMemoryPersistence();
+    // Simulate an expired lease from a crashed worker
+    await sim.port.acquireLock("job_expired", "crashed-worker", -1000);
+
+    const run1 = await runCsvImportPipeline({
+      job: {
+        id: "job_1",
+        campaignId: "cmp_1",
+        fileId: "file_1",
+        status: "FAILED",
+        batchSize: 2,
+        lastCompletedCheckpoint: 0,
+        headerMapping: null,
+      },
+      stream: Readable.from([csvBuffer]),
+      persistence: sim.port,
+    });
+    expect(run1.batchesPersisted).toBe(1);
+
+    // Replacing the CSV in the same campaign starts a new importJobId; emails from the old job must not block the new one
+    const run2 = await runCsvImportPipeline({
+      job: {
+        id: "job_2",
+        campaignId: "cmp_1",
+        fileId: "file_2",
+        status: "PENDING",
+        batchSize: 2,
+        lastCompletedCheckpoint: 0,
+        headerMapping: null,
+      },
+      stream: Readable.from([csvBuffer]),
+      persistence: sim.port,
+    });
+    expect(run2.batchesPersisted).toBe(1);
+    expect(sim.getState().duplicateCount).toBe(0);
   });
 });

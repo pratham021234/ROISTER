@@ -146,13 +146,20 @@ export async function listCampaignRecords(workspaceId: string): Promise<Campaign
     },
   });
 
-  const leadCounts = await db.lead.groupBy({
-    by: ["campaignId", "preprocessingStatus"],
-    where: {
-      campaignId: { in: campaigns.map((c) => c.id) },
-    },
-    _count: { _all: true },
-  });
+  const latestJobIds = campaigns
+    .map((c) => c.importJobs[0]?.id)
+    .filter((id): id is string => Boolean(id));
+
+  const leadCounts =
+    latestJobIds.length > 0
+      ? await db.lead.groupBy({
+          by: ["campaignId", "preprocessingStatus"],
+          where: {
+            importJobId: { in: latestJobIds },
+          },
+          _count: { _all: true },
+        })
+      : [];
 
   const countsByCampaign = new Map<string, { total: number; valid: number }>();
   for (const row of leadCounts) {
@@ -331,8 +338,27 @@ export async function listCampaignLeads(params: {
   await requireCampaignForWorkspace(params.campaignId, params.workspaceId);
   const db = getDb();
 
+  const latestJob = await db.importJob.findFirst({
+    where: { campaignId: params.campaignId },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+
+  if (!latestJob) {
+    return {
+      items: [],
+      pagination: {
+        page: params.page,
+        pageSize: params.pageSize,
+        total: 0,
+        totalPages: 1,
+      },
+    };
+  }
+
   const where: Prisma.LeadWhereInput = {
     campaignId: params.campaignId,
+    importJobId: latestJob.id,
     ...(params.status !== "ALL" ? { preprocessingStatus: params.status } : {}),
     ...(params.search
       ? {

@@ -1,6 +1,6 @@
 // Prisma schema for roister. — Outbound Lead Qualification Platform
 // PostgreSQL (Neon) relational schema for campaigns, storage metadata,
-// checkpointed batch imports, preprocessed leads, and row-level errors.
+// checkpointed batch imports, preprocessed leads, ICP intelligence, and prompt versioning.
 
 generator client {
   provider = "prisma-client"
@@ -67,6 +67,36 @@ enum LeadPreprocessingStatus {
   REJECTED_DUPLICATE_EMAIL
 }
 
+enum IcpAnalysisStatus {
+  NOT_STARTED
+  PROCESSING
+  REVIEW_REQUIRED
+  APPROVED
+  FAILED
+}
+
+enum EvaluationPromptType {
+  COMPANY_FIT
+  TITLE_FIT
+}
+
+enum PromptGenerationSource {
+  AI_GENERATED
+  USER_EDITED
+  RESTORED
+}
+
+enum PromptVersionStatus {
+  DRAFT
+  APPROVED
+  ARCHIVED
+}
+
+enum PromptTestStatus {
+  COMPLETED
+  FAILED
+}
+
 model Campaign {
   id          String         @id @default(cuid())
   workspaceId String         @default("default-workspace")
@@ -76,10 +106,13 @@ model Campaign {
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
-  files        CampaignFile[]
-  icpDocuments IcpDocument[]
-  importJobs   ImportJob[]
-  leads        Lead[]
+  files             CampaignFile[]
+  icpDocuments      IcpDocument[]
+  importJobs        ImportJob[]
+  leads             Lead[]
+  icpAnalysis       IcpAnalysis?
+  evaluationPrompts EvaluationPrompt[]
+  promptTestRuns    PromptTestRun[]
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, status])
@@ -231,4 +264,81 @@ model ImportRowError {
 
   @@unique([importJobId, sourceRowNumber])
   @@index([importJobId, sourceRowNumber])
+}
+
+model IcpAnalysis {
+  id                   String            @id @default(cuid())
+  campaignId           String            @unique
+  sourceDocumentId     String?
+  status               IcpAnalysisStatus @default(NOT_STARTED)
+  rawExtraction        Json?
+  structuredExtraction Json?
+  editedProfile        Json?
+  approvedProfile      Json?
+  model                String?
+  errorCode            String?
+  errorMessage         String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  approvedAt           DateTime?
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+}
+
+model EvaluationPrompt {
+  id              String               @id @default(cuid())
+  campaignId      String
+  promptType      EvaluationPromptType
+  activeVersionId String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  campaign Campaign                  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  versions EvaluationPromptVersion[]
+
+  @@unique([campaignId, promptType])
+  @@index([campaignId])
+}
+
+model EvaluationPromptVersion {
+  id                      String                 @id @default(cuid())
+  evaluationPromptId      String
+  version                 Int
+  name                    String
+  content                 String                 @db.Text
+  structuredConfiguration Json
+  generationSource        PromptGenerationSource @default(AI_GENERATED)
+  restoredFromVersion     Int?
+  status                  PromptVersionStatus    @default(DRAFT)
+  model                   String?
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+  approvedAt              DateTime?
+
+  evaluationPrompt EvaluationPrompt @relation(fields: [evaluationPromptId], references: [id], onDelete: Cascade)
+  testRuns         PromptTestRun[]
+
+  @@unique([evaluationPromptId, version])
+  @@index([evaluationPromptId, status])
+}
+
+model PromptTestRun {
+  id                        String           @id @default(cuid())
+  campaignId                String
+  evaluationPromptVersionId String
+  input                     Json
+  output                    Json?
+  status                    PromptTestStatus
+  model                     String
+  errorCode                 String?
+  errorMessage              String?
+  createdAt                 DateTime         @default(now())
+
+  campaign      Campaign                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  promptVersion EvaluationPromptVersion @relation(fields: [evaluationPromptVersionId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, createdAt])
+  @@index([evaluationPromptVersionId, createdAt])
 }
