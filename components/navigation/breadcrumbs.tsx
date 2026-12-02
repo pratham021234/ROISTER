@@ -9,6 +9,8 @@ const SEGMENT_LABELS: Record<string, string> = {
   settings: "Settings",
   intelligence: "ICP Intelligence",
   prompts: "Prompt Studio",
+  qualification: "Qualification",
+  company: "Company Fit",
 };
 
 function resolveSegmentLabel(segment: string, previousSegment?: string): string {

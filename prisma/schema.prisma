@@ -97,6 +97,36 @@ enum PromptTestStatus {
   FAILED
 }
 
+enum CompanyQualificationJobStatus {
+  PENDING
+  RUNNING
+  PAUSED
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  CANCELLED
+  FAILED
+}
+
+enum CompanyQualificationItemStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum CompanyFitStatus {
+  STRONG_FIT
+  POTENTIAL_FIT
+  POOR_FIT
+  INSUFFICIENT_INFORMATION
+}
+
+enum CompanyFitConfidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
 model Campaign {
   id          String         @id @default(cuid())
   workspaceId String         @default("default-workspace")
@@ -113,6 +143,9 @@ model Campaign {
   icpAnalysis       IcpAnalysis?
   evaluationPrompts EvaluationPrompt[]
   promptTestRuns    PromptTestRun[]
+  companyIdentities CompanyIdentity[]
+  companyQualJobs   CompanyQualificationJob[]
+  companyQuals      CompanyQualification[]
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, status])
@@ -238,17 +271,20 @@ model Lead {
   emailNormalized     String?
   preprocessingStatus LeadPreprocessingStatus
   rejectionReason     String?
+  companyIdentityId   String?
   createdAt           DateTime                @default(now())
   updatedAt           DateTime                @updatedAt
 
-  campaign  Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  importJob ImportJob @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  importJob       ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  companyIdentity CompanyIdentity? @relation(fields: [companyIdentityId], references: [id], onDelete: SetNull)
 
   @@unique([importJobId, sourceRowNumber])
   @@index([campaignId, preprocessingStatus])
   @@index([campaignId, emailNormalized])
   @@index([importJobId, preprocessingStatus])
   @@index([campaignId, sourceRowNumber])
+  @@index([companyIdentityId])
 }
 
 model ImportRowError {
@@ -319,6 +355,8 @@ model EvaluationPromptVersion {
 
   evaluationPrompt EvaluationPrompt @relation(fields: [evaluationPromptId], references: [id], onDelete: Cascade)
   testRuns         PromptTestRun[]
+  companyQualJobs  CompanyQualificationJob[]
+  companyQuals     CompanyQualification[]
 
   @@unique([evaluationPromptId, version])
   @@index([evaluationPromptId, status])
@@ -341,4 +379,106 @@ model PromptTestRun {
 
   @@index([campaignId, createdAt])
   @@index([evaluationPromptVersionId, createdAt])
+}
+
+model CompanyIdentity {
+  id                 String   @id @default(cuid())
+  campaignId         String
+  importJobId        String
+  identityKey        String
+  normalizedName     String?
+  normalizedDomain   String?
+  originalName       String?
+  originalDomain     String?
+  industry           String?
+  employeeCount      String?
+  revenue            String?
+  location           String?
+  companyDescription String?  @db.Text
+  sourceData         Json?
+  contactCount       Int      @default(1)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  campaign       Campaign               @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  leads          Lead[]
+  qualifications CompanyQualification[]
+
+  @@unique([campaignId, importJobId, identityKey])
+  @@index([campaignId, normalizedDomain])
+  @@index([campaignId, normalizedName])
+}
+
+model CompanyQualificationJob {
+  id                      String                        @id @default(cuid())
+  campaignId              String
+  importJobId             String
+  promptVersionId         String
+  icpAnalysisId           String
+  icpSnapshot             Json
+  status                  CompanyQualificationJobStatus @default(PENDING)
+  totalCompanies          Int                           @default(0)
+  processedCompanies      Int                           @default(0)
+  successfulCompanies     Int                           @default(0)
+  failedCompanies         Int                           @default(0)
+  batchSize               Int                           @default(10)
+  currentBatch            Int                           @default(0)
+  lastCompletedCheckpoint Int                           @default(0)
+  activeLockId            String?
+  lockExpiresAt           DateTime?
+  cancelRequested         Boolean                       @default(false)
+  errorSummary            String?
+  startedAt               DateTime?
+  completedAt             DateTime?
+  createdAt               DateTime                      @default(now())
+  updatedAt               DateTime                      @updatedAt
+
+  campaign      Campaign                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  promptVersion EvaluationPromptVersion @relation(fields: [promptVersionId], references: [id], onDelete: Restrict)
+  results       CompanyQualification[]
+
+  @@index([campaignId, createdAt])
+  @@index([status])
+}
+
+model CompanyQualification {
+  id                      String                         @id @default(cuid())
+  campaignId              String
+  companyIdentityId       String
+  jobId                   String
+  promptVersionId         String
+  sequenceNumber          Int
+  status                  CompanyQualificationItemStatus @default(PENDING)
+  fitStatus               CompanyFitStatus?
+  score                   Int?
+  confidence              CompanyFitConfidence?
+  verdict                 String?
+  reasoningSummary        String?                        @db.Text
+  keySignal               String?
+  criterionEvaluations    Json?
+  positiveSignals         Json?
+  negativeSignals         Json?
+  missingInformation      Json?
+  supportingEvidence      Json?
+  disqualificationReasons Json?
+  uncertaintyNotes        String?                        @db.Text
+  rawOutput               Json?
+  model                   String?
+  retryCount              Int                            @default(0)
+  errorCode               String?
+  errorMessage            String?
+  evaluatedAt             DateTime?
+  createdAt               DateTime                       @default(now())
+  updatedAt               DateTime                       @updatedAt
+
+  campaign        Campaign                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  companyIdentity CompanyIdentity         @relation(fields: [companyIdentityId], references: [id], onDelete: Cascade)
+  job             CompanyQualificationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  promptVersion   EvaluationPromptVersion @relation(fields: [promptVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([jobId, companyIdentityId])
+  @@index([jobId, status, sequenceNumber])
+  @@index([campaignId, fitStatus])
+  @@index([campaignId, jobId])
+  @@index([promptVersionId])
 }

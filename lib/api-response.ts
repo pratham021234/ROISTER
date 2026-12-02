@@ -11,6 +11,11 @@ import {
   PromptImmutableError,
   PromptNotFoundError,
 } from "@/features/prompts/server/prompt-studio-service";
+import {
+  QualificationJobConflictError,
+  QualificationNotFoundError,
+  QualificationPrerequisiteError,
+} from "@/features/qualification/server/company-qualification-service";
 import { GeminiServiceError } from "@/lib/ai/gemini-client";
 import { CsvValidationError } from "@/services/csv/csv-parser";
 import { PdfValidationError } from "@/services/pdf/pdf-extractor";
@@ -51,12 +56,17 @@ export function handleApiError(err: unknown, context: string) {
   if (
     err instanceof CampaignNotFoundError ||
     err instanceof ImportNotFoundError ||
-    err instanceof PromptNotFoundError
+    err instanceof PromptNotFoundError ||
+    err instanceof QualificationNotFoundError
   ) {
     return apiError("NOT_FOUND", err.message, 404);
   }
 
-  if (err instanceof ImportConcurrencyError || err instanceof PromptImmutableError) {
+  if (
+    err instanceof ImportConcurrencyError ||
+    err instanceof PromptImmutableError ||
+    err instanceof QualificationJobConflictError
+  ) {
     return apiError("CONFLICT", err.message, 409);
   }
 
@@ -64,7 +74,11 @@ export function handleApiError(err: unknown, context: string) {
     return apiError(err.code, err.message, 422);
   }
 
-  if (err instanceof IcpMissingDocumentError || err instanceof PromptGenerationPrerequisiteError) {
+  if (
+    err instanceof IcpMissingDocumentError ||
+    err instanceof PromptGenerationPrerequisiteError ||
+    err instanceof QualificationPrerequisiteError
+  ) {
     return apiError("PRECONDITION_FAILED", err.message, 422);
   }
 

@@ -14,6 +14,18 @@ export const AI_DEFAULTS = {
   maxPromptContentLength: 24_000,
 } as const;
 
+export const COMPANY_QUALIFICATION_CONFIG = {
+  batchSize: 10,
+  concurrency: 3,
+  lockLeaseMs: 2 * 60 * 1000,
+  scoreBands: {
+    STRONG_FIT: { min: 75, max: 100, label: "Strong Fit" },
+    POTENTIAL_FIT: { min: 45, max: 74, label: "Potential Fit" },
+    POOR_FIT: { min: 0, max: 44, label: "Poor Fit" },
+    INSUFFICIENT_INFORMATION: { min: 0, max: 50, label: "Insufficient Information" },
+  },
+} as const;
+
 export const APP_CONFIG = {
   brandName: "roister.",
   brandTagline: "Outbound Lead Qualification Workspace",
@@ -21,4 +33,5 @@ export const APP_CONFIG = {
     "Evaluate companies against your Ideal Customer Profile, qualify decision-makers, clean contact records, and export verified outbound lists.",
   processingDefaults: PROCESSING_DEFAULTS,
   aiDefaults: AI_DEFAULTS,
+  companyQualification: COMPANY_QUALIFICATION_CONFIG,
 } as const;

@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { FileSpreadsheet, BrainCircuit, Sparkles } from "lucide-react";
+import { FileSpreadsheet, BrainCircuit, Sparkles, Building2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 
-export type CampaignSubnavTab = "overview" | "intelligence" | "prompts";
+export type CampaignSubnavTab = "overview" | "intelligence" | "prompts" | "company_fit";
 
 export function CampaignSubnav({
   campaignId,
@@ -34,6 +34,12 @@ export function CampaignSubnav({
       label: "Prompt Studio",
       href: `/campaigns/${campaignId}/prompts`,
       icon: Sparkles,
+    },
+    {
+      key: "company_fit",
+      label: "Company Fit",
+      href: `/campaigns/${campaignId}/qualification/company`,
+      icon: Building2,
     },
   ];
 

@@ -27,6 +27,18 @@ export type PromptVersionStatus = "DRAFT" | "APPROVED" | "ARCHIVED";
 
 export type PromptTestStatus = "COMPLETED" | "FAILED";
 
+export type CompanyQualificationJobStatus =
+  "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "COMPLETED_WITH_ERRORS" | "CANCELLED" | "FAILED";
+
+export type CompanyQualificationItemStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+
+export type CompanyFitStatus =
+  "STRONG_FIT" | "POTENTIAL_FIT" | "POOR_FIT" | "INSUFFICIENT_INFORMATION";
+
+export type CompanyFitConfidence = "HIGH" | "MEDIUM" | "LOW";
+
+export type CriterionResult = "MATCH" | "PARTIAL_MATCH" | "NO_MATCH" | "UNKNOWN";
+
 export type ProcessingStage =
   | "csv_import"
   | "icp_extraction"
