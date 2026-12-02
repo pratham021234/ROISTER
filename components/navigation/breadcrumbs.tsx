@@ -9,13 +9,23 @@ const SEGMENT_LABELS: Record<string, string> = {
   settings: "Settings",
 };
 
+function resolveSegmentLabel(segment: string, previousSegment?: string): string {
+  if (SEGMENT_LABELS[segment]) {
+    return SEGMENT_LABELS[segment];
+  }
+  if (previousSegment === "campaigns") {
+    return "Campaign Workspace";
+  }
+  return segment;
+}
+
 export function Breadcrumbs() {
   const pathname = usePathname();
   const segments = pathname.split("/").filter(Boolean);
 
   const crumbs = segments.map((segment, index) => {
     const href = "/" + segments.slice(0, index + 1).join("/");
-    const label = SEGMENT_LABELS[segment] ?? segment;
+    const label = resolveSegmentLabel(segment, segments[index - 1]);
     const isLast = index === segments.length - 1;
     return { href, label, isLast };
   });

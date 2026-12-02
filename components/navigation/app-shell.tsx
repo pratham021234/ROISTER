@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FolderKanban, Settings, Menu, X, UserCheck, ChevronsUpDown } from "lucide-react";
+import { FolderKanban, Settings, Menu, X, UserCheck } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { BrandMark } from "./brand-mark";
 import { Breadcrumbs } from "./breadcrumbs";
@@ -31,6 +31,49 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+  const pathname = usePathname();
+
+  return (
+    <nav aria-label="Primary navigation" className="space-y-1">
+      <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-subtle)]">
+        Qualification
+      </p>
+      {NAV_ITEMS.map((item) => {
+        const Icon = item.icon;
+        const active = pathname === item.href || pathname.startsWith(`${item.matchPrefix}/`);
+
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            onClick={onNavigate}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "group flex items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-2 text-sm font-medium transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
+              active
+                ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-xs)] border border-[var(--border-subtle)]"
+                : "text-[var(--ink-secondary)] border border-transparent hover:bg-[var(--bg-muted)]/60 hover:text-[var(--ink-primary)]"
+            )}
+          >
+            <Icon
+              className={cn(
+                "h-4 w-4 shrink-0 transition-colors",
+                active
+                  ? "text-[var(--accent-primary)]"
+                  : "text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)]"
+              )}
+              aria-hidden={true}
+            />
+            <span>{item.label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 export interface AppShellProps {
   children: React.ReactNode;
   workspaceLabel?: string;
@@ -38,20 +81,32 @@ export interface AppShellProps {
   accountSublabel?: string;
   environmentStatusLabel?: string;
   environmentHealthy?: boolean;
+  statusIndicator?: React.ReactNode;
 }
 
 export function AppShell({
   children,
-  workspaceLabel = "Outbound Team",
-  accountLabel = "Workspace Owner",
-  accountSublabel = "Local Session",
-  environmentStatusLabel = "Setup Ready",
-  environmentHealthy = true,
+  workspaceLabel = "Outbound Workspace",
+  accountLabel = "Local Workspace",
+  accountSublabel = "Authentication not enabled",
+  environmentStatusLabel = "Setup Pending",
+  environmentHealthy = false,
+  statusIndicator,
 }: AppShellProps) {
-  const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
 
   const closeMobileNav = () => setMobileNavOpen(false);
+
+  React.useEffect(() => {
+    if (!mobileNavOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMobileNavOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [mobileNavOpen]);
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-[var(--bg-subtle)]/75">
@@ -74,59 +129,26 @@ export function AppShell({
           </button>
         </div>
 
-        <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[var(--shadow-xs)]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-subtle)]">
-                Workspace
-              </p>
-              <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
-                {workspaceLabel}
-              </p>
-            </div>
-            <ChevronsUpDown
-              className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]"
-              aria-hidden="true"
-            />
-          </div>
+        <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 shadow-[var(--shadow-xs)]">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-subtle)]">
+            Workspace
+          </p>
+          <p className="mt-0.5 truncate text-sm font-medium text-[var(--ink-primary)]">
+            {workspaceLabel}
+          </p>
         </div>
 
-        <nav aria-label="Primary navigation" className="space-y-1">
-          <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-subtle)]">
-            Qualification
-          </p>
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href || pathname.startsWith(`${item.matchPrefix}/`);
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={closeMobileNav}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "group flex items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-2 text-sm font-medium transition-colors",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
-                  active
-                    ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-xs)] border border-[var(--border-subtle)]"
-                    : "text-[var(--ink-secondary)] border border-transparent hover:bg-[var(--bg-muted)]/60 hover:text-[var(--ink-primary)]"
-                )}
-              >
-                <Icon
-                  className={cn(
-                    "h-4 w-4 shrink-0 transition-colors",
-                    active
-                      ? "text-[var(--accent-primary)]"
-                      : "text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)]"
-                  )}
-                  aria-hidden={true}
-                />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
+        <React.Suspense
+          fallback={
+            <nav aria-label="Primary navigation" className="space-y-1">
+              <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-subtle)]">
+                Qualification
+              </p>
+            </nav>
+          }
+        >
+          <SidebarNav onNavigate={closeMobileNav} />
+        </React.Suspense>
       </div>
 
       <div className="border-t border-[var(--border-subtle)] p-4">
@@ -182,14 +204,20 @@ export function AppShell({
             >
               <Menu className="h-4 w-4" aria-hidden="true" />
             </button>
-            <Breadcrumbs />
+            <React.Suspense
+              fallback={<span className="text-sm text-[var(--ink-muted)]">Workspace</span>}
+            >
+              <Breadcrumbs />
+            </React.Suspense>
           </div>
 
           <div className="flex items-center gap-2.5">
             <Link href="/settings">
-              <Badge variant={environmentHealthy ? "success" : "warning"} dot>
-                {environmentStatusLabel}
-              </Badge>
+              {statusIndicator ?? (
+                <Badge variant={environmentHealthy ? "success" : "warning"} dot>
+                  {environmentStatusLabel}
+                </Badge>
+              )}
             </Link>
           </div>
         </header>

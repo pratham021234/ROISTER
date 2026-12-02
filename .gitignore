@@ -40,6 +40,9 @@ yarn-error.log*
 # generated prisma client
 /lib/generated
 
+# local development file uploads
+/.data
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

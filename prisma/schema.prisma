@@ -1,7 +1,6 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
+// Prisma schema for roister. — Outbound Lead Qualification Platform
+// PostgreSQL (Neon) relational schema for campaigns, storage metadata,
+// checkpointed batch imports, preprocessed leads, and row-level errors.
 
 generator client {
   provider = "prisma-client"
@@ -10,4 +9,226 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum CampaignStatus {
+  DRAFT
+  INGESTING
+  READY
+  PROCESSING
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+enum CampaignFileType {
+  LEADS_CSV
+  ICP_PDF
+}
+
+enum StorageProvider {
+  LOCAL
+  VERCEL_BLOB
+}
+
+enum FileUploadStatus {
+  PENDING
+  UPLOADED
+  FAILED
+  REPLACED
+}
+
+enum IcpExtractionStatus {
+  PENDING
+  EXTRACTED
+  NO_TEXT_OCR_REQUIRED
+  FAILED
+}
+
+enum ImportJobStatus {
+  PENDING
+  RUNNING
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+enum ImportBatchStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum LeadPreprocessingStatus {
+  VALID
+  REJECTED_BLANK_EMAIL
+  REJECTED_MALFORMED_EMAIL
+  REJECTED_DUPLICATE_EMAIL
+}
+
+model Campaign {
+  id          String         @id @default(cuid())
+  workspaceId String         @default("default-workspace")
+  name        String
+  description String?
+  status      CampaignStatus @default(DRAFT)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  files        CampaignFile[]
+  icpDocuments IcpDocument[]
+  importJobs   ImportJob[]
+  leads        Lead[]
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, status])
+}
+
+model CampaignFile {
+  id               String           @id @default(cuid())
+  campaignId       String
+  fileType         CampaignFileType
+  originalFileName String
+  storageProvider  StorageProvider
+  storageKey       String
+  mimeType         String
+  fileSize         Int
+  checksumSha256   String?
+  uploadStatus     FileUploadStatus @default(UPLOADED)
+  isActive         Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  campaign    Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  icpDocument IcpDocument?
+  importJobs  ImportJob[]
+
+  @@index([campaignId, fileType, isActive])
+  @@index([campaignId, createdAt])
+}
+
+model IcpDocument {
+  id               String              @id @default(cuid())
+  campaignId       String
+  fileId           String              @unique
+  extractionStatus IcpExtractionStatus @default(PENDING)
+  extractedText    String?             @db.Text
+  pageCount        Int?
+  characterCount   Int                 @default(0)
+  errorMessage     String?
+  extractedAt      DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  campaign Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  file     CampaignFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, extractionStatus])
+}
+
+model ImportJob {
+  id                      String          @id @default(cuid())
+  campaignId              String
+  fileId                  String?
+  status                  ImportJobStatus @default(PENDING)
+  totalRows               Int             @default(0)
+  processedRows           Int             @default(0)
+  acceptedRows            Int             @default(0)
+  failedRows              Int             @default(0)
+  blankEmailCount         Int             @default(0)
+  malformedEmailCount     Int             @default(0)
+  duplicateEmailCount     Int             @default(0)
+  remainingRows           Int             @default(0)
+  batchSize               Int             @default(250)
+  currentBatch            Int             @default(0)
+  lastCompletedCheckpoint Int             @default(0)
+  detectedHeaders         Json?
+  headerMapping           Json?
+  activeLockId            String?
+  lockExpiresAt           DateTime?
+  errorSummary            String?
+  startedAt               DateTime?
+  completedAt             DateTime?
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+
+  campaign  Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  file      CampaignFile?    @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  batches   ImportBatch[]
+  leads     Lead[]
+  rowErrors ImportRowError[]
+
+  @@index([campaignId, createdAt])
+  @@index([status])
+}
+
+model ImportBatch {
+  id             String            @id @default(cuid())
+  importJobId    String
+  batchNumber    Int
+  idempotencyKey String            @unique
+  startRow       Int
+  endRow         Int
+  rowCount       Int               @default(0)
+  status         ImportBatchStatus @default(PENDING)
+  errorMessage   String?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  importJob ImportJob @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+
+  @@unique([importJobId, batchNumber])
+  @@index([importJobId, status])
+}
+
+model Lead {
+  id                  String                  @id @default(cuid())
+  campaignId          String
+  importJobId         String
+  sourceRowNumber     Int
+  originalData        Json
+  normalizedData      Json
+  firstName           String?
+  lastName            String?
+  fullName            String?
+  jobTitle            String?
+  companyName         String?
+  companyDomain       String?
+  email               String?
+  companyDescription  String?                 @db.Text
+  industry            String?
+  employeeCount       String?
+  location            String?
+  emailNormalized     String?
+  preprocessingStatus LeadPreprocessingStatus
+  rejectionReason     String?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  campaign  Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  importJob ImportJob @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+
+  @@unique([importJobId, sourceRowNumber])
+  @@index([campaignId, preprocessingStatus])
+  @@index([campaignId, emailNormalized])
+  @@index([importJobId, preprocessingStatus])
+  @@index([campaignId, sourceRowNumber])
+}
+
+model ImportRowError {
+  id              String   @id @default(cuid())
+  importJobId     String
+  sourceRowNumber Int
+  errorCode       String
+  errorMessage    String
+  originalRow     String?  @db.Text
+  createdAt       DateTime @default(now())
+
+  importJob ImportJob @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+
+  @@unique([importJobId, sourceRowNumber])
+  @@index([importJobId, sourceRowNumber])
 }

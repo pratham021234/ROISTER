@@ -1,10 +1,20 @@
 /**
  * Shared domain contracts and pipeline interfaces for roister.
- * Business logic and persistence implementations are added in subsequent modules.
  */
 
 export type CampaignStatus =
-  "draft" | "ingesting" | "ready" | "processing" | "paused" | "completed" | "failed";
+  "DRAFT" | "INGESTING" | "READY" | "PROCESSING" | "PAUSED" | "COMPLETED" | "FAILED";
+
+export type CampaignFileType = "LEADS_CSV" | "ICP_PDF";
+
+export type StorageProviderType = "LOCAL" | "VERCEL_BLOB";
+
+export type IcpExtractionStatus = "PENDING" | "EXTRACTED" | "NO_TEXT_OCR_REQUIRED" | "FAILED";
+
+export type ImportJobStatus = "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "FAILED";
+
+export type LeadPreprocessingStatus =
+  "VALID" | "REJECTED_BLANK_EMAIL" | "REJECTED_MALFORMED_EMAIL" | "REJECTED_DUPLICATE_EMAIL";
 
 export type ProcessingStage =
   | "csv_import"
@@ -34,3 +44,18 @@ export interface ServiceResult<T> {
     message: string;
   };
 }
+
+export type NormalizedLeadField =
+  | "firstName"
+  | "lastName"
+  | "fullName"
+  | "jobTitle"
+  | "companyName"
+  | "companyDomain"
+  | "email"
+  | "companyDescription"
+  | "industry"
+  | "employeeCount"
+  | "location";
+
+export type HeaderMapping = Partial<Record<NormalizedLeadField, string>>;
