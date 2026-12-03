@@ -1,31 +1,18 @@
-# Durable Worker & Async Ingestion Integration Plan
+# Durable Worker & Cron Tick Integration Guide
 
-## Current Execution Boundary
+## Execution Model
 
-In Prompt 1, `POST /api/campaigns/[campaignId]/imports` calls `executeImportJobById(importJobId)` synchronously inside the Next.js Route Handler lifecycle.
+Roister persists all stage progress, active leases, checkpoints, pause flags, and cancellation flags in PostgreSQL (`ImportJob`, `CompanyQualificationJob`, `TitleQualificationJob`, `PostFitValidationJob`, `FinalQualificationJob`).
 
-This is suitable for moderate CSV files and local development, but on Vercel serverless functions (10s–60s default execution timeouts), importing 10,000+ rows or running downstream Gemini AI qualification batches requires durable asynchronous orchestration.
+1. **Interactive Chunk Loop (Browser-Driven)**:
+   - Clicking **Start** or **Resume** in the UI triggers bounded chunk calls (`POST .../process`).
+   - Safe for active user sessions; if the tab closes or a serverless request times out, the 120-second `lockExpiresAt` lease expires automatically and any orphaned `PROCESSING` items are reclaimed on the next invocation.
+2. **Scheduled Background Worker (`GET`/`POST /api/internal/worker/tick`)**:
+   - Implemented in `features/worker/server/cron-worker-service.ts` and `app/api/internal/worker/tick/route.ts`.
+   - Authenticates strictly via `Authorization: Bearer <WORKER_CRON_SECRET | CRON_SECRET>` using constant-time SHA-256 digest comparison (`503` if unset, `401` if invalid).
+   - Queries only active jobs (`status in ['PENDING', 'RUNNING']`, `pauseRequested = false`, `cancelRequested = false`) with a free or expired lease (`activeLockId IS NULL OR lockExpiresAt < now`), advancing bounded batches without bypassing pauses, cancellations, or active worker locks (`409` conflicts skipped cleanly).
 
-## Existing Recovery Primitives Already Built
+## Vercel Cron vs. High-Frequency External Scheduler
 
-1. **Lease Locking (`ImportJob.activeLockId`, `ImportJob.lockExpiresAt`)**:
-   - Atomic `updateMany` compare-and-set prevents two requests/workers from processing the same `ImportJob` concurrently (`409 Conflict`).
-   - 5-minute lease TTL allows automatic recovery if a worker crashes mid-run without calling `releaseLock`.
-2. **Batch Idempotency (`ImportBatch.idempotencyKey`, `Lead @@unique([importJobId, sourceRowNumber])`)**:
-   - Each chunk uses `${importJobId}:batch:${batchNumber}` inside a single PostgreSQL `$transaction` with `createMany({ skipDuplicates: true })`.
-   - Re-running a completed batch is a zero-write no-op.
-3. **Checkpoint Persistence (`ImportJob.lastCompletedCheckpoint`, `ImportJob.currentBatch`)**:
-   - Advances monotonically only when a batch transaction commits.
-   - Resuming a `FAILED` or `PAUSED` job seeds `seenEmails` from committed `VALID` rows in that `importJobId` and skips batches where `endRow <= lastCompletedCheckpoint`.
-
-## Target Durable Worker Architecture (Inngest / Trigger.dev / QStash)
-
-1. **Enqueue Only in API Route**:
-   - `POST /api/campaigns/[campaignId]/imports` creates a `PENDING` `ImportJob` row and publishes an event `{ importJobId, campaignId }` to the durable queue, returning `202 Accepted` immediately.
-2. **Step-Based Chunk Execution**:
-   - Worker opens `storage.getObjectStream(file.storageKey)` and executes bounded chunks (e.g. `batchSize = 250`, or `1,000` rows per durable step invocation using byte-offset/row-window cursors).
-   - Each step calls `runCsvImportPipeline` or a bounded slice, renewing `lockExpiresAt` per batch commit.
-3. **Cooperative Pause / Cancel**:
-   - Adding a `PAUSE_REQUESTED` status check between batches allows clean user-initiated stop/resume without losing committed rows or corrupting counts.
-4. **Live Progress Polling / SSE**:
-   - Client polls `GET /api/campaigns/[campaignId]/imports/[importJobId]` (already implemented) to display real persisted `processedRows`, `currentBatch`, `lastCompletedCheckpoint`, and `status`.
+- `vercel.json` configures `maxDuration: 60` seconds for API routes and includes a daily safety sweep (`0 2 * * *`) compatible with both Vercel Hobby and Pro plans.
+- For sub-minute unattended draining of multi-thousand-lead campaigns on serverless infrastructure, upgrade the cron schedule to `* * * * *` (Vercel Pro) or trigger `POST /api/internal/worker/tick` every 30–60 seconds from Upstash QStash, Trigger.dev, GitHub Actions, or a long-lived container worker using `WORKER_CRON_SECRET`.

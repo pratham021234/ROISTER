@@ -21,12 +21,12 @@ function getPgPool(): Pool {
 
   const pool = new Pool({
     connectionString,
-    connectionTimeoutMillis: 2000,
+    max: 5,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
   });
 
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.pgPool = pool;
-  }
+  globalForPrisma.pgPool = pool;
 
   return pool;
 }
@@ -48,9 +48,7 @@ export function getDb(): PrismaClient {
   const adapter = new PrismaPg(pool);
   const client = new PrismaClient({ adapter });
 
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.prisma = client;
-  }
+  globalForPrisma.prisma = client;
 
   return client;
 }

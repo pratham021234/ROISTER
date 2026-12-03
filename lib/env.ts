@@ -10,6 +10,8 @@ const serverEnvSchema = z.object({
   GEMINI_API_KEY: z.string().min(1, "GEMINI_API_KEY is required").optional(),
   GEMINI_MODEL: z.string().default("gemini-2.5-flash"),
   AUTH_SECRET: z.string().optional(),
+  WORKER_CRON_SECRET: z.string().min(1).optional(),
+  CRON_SECRET: z.string().min(1).optional(),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   VERCEL: z.string().optional(),
 });
@@ -40,6 +42,8 @@ export function getServerEnv(): ServerEnv {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || undefined,
     GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
     AUTH_SECRET: process.env.AUTH_SECRET || undefined,
+    WORKER_CRON_SECRET: process.env.WORKER_CRON_SECRET || undefined,
+    CRON_SECRET: process.env.CRON_SECRET || undefined,
     NODE_ENV: process.env.NODE_ENV || undefined,
     VERCEL: process.env.VERCEL || undefined,
   });
@@ -97,6 +101,7 @@ export interface EnvironmentReadiness {
   geminiConfigured: boolean;
   geminiModel: string;
   authSecretConfigured: boolean;
+  workerSecretConfigured: boolean;
   requiredConfigured: boolean;
   environment: ServerEnv["NODE_ENV"];
 }
@@ -119,6 +124,7 @@ export function getEnvironmentReadiness(): EnvironmentReadiness {
     geminiConfigured,
     geminiModel: env.GEMINI_MODEL,
     authSecretConfigured: Boolean(env.AUTH_SECRET),
+    workerSecretConfigured: Boolean(env.WORKER_CRON_SECRET || env.CRON_SECRET),
     requiredConfigured: databaseConfigured && storage.configured,
     environment: env.NODE_ENV,
   };
