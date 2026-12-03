@@ -59,6 +59,13 @@ export type PersonalEmailCheckResult =
 export type DomainMatchCheckResult =
   "EXACT_MATCH" | "SUBDOMAIN_MATCH" | "CROSS_TLD_MATCH" | "MISMATCH" | "UNVERIFIABLE";
 
+export type FinalQualificationJobStatus =
+  "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "COMPLETED_WITH_ERRORS" | "CANCELLED" | "FAILED";
+
+export type FinalQualificationItemStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+
+export type FinalQualificationDecision = "QUALIFIED";
+
 export type ProcessingStage =
   | "csv_import"
   | "icp_extraction"

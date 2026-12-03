@@ -6,11 +6,18 @@ import {
   Building2,
   UserCheck,
   ShieldCheck,
+  CheckCircle2,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export type CampaignSubnavTab =
-  "overview" | "intelligence" | "prompts" | "company_fit" | "title_fit" | "post_fit_validation";
+  | "overview"
+  | "intelligence"
+  | "prompts"
+  | "company_fit"
+  | "title_fit"
+  | "post_fit_validation"
+  | "qualified_leads";
 
 export function CampaignSubnav({
   campaignId,
@@ -60,6 +67,12 @@ export function CampaignSubnav({
       label: "Post-Fit Checks",
       href: `/campaigns/${campaignId}/validation`,
       icon: ShieldCheck,
+    },
+    {
+      key: "qualified_leads",
+      label: "Qualified Leads",
+      href: `/campaigns/${campaignId}/qualified`,
+      icon: CheckCircle2,
     },
   ];
 

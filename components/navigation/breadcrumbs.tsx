@@ -13,6 +13,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   company: "Company Fit",
   title: "Title Fit",
   validation: "Post-Fit Checks",
+  qualified: "Qualified Leads",
 };
 
 function resolveSegmentLabel(segment: string, previousSegment?: string): string {

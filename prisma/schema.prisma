@@ -187,6 +187,27 @@ enum DomainMatchCheckResult {
   UNVERIFIABLE
 }
 
+enum FinalQualificationJobStatus {
+  PENDING
+  RUNNING
+  PAUSED
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  CANCELLED
+  FAILED
+}
+
+enum FinalQualificationItemStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum FinalQualificationDecision {
+  QUALIFIED
+}
+
 model Campaign {
   id          String         @id @default(cuid())
   workspaceId String         @default("default-workspace")
@@ -210,6 +231,8 @@ model Campaign {
   titleQuals        TitleQualification[]
   postFitValJobs    PostFitValidationJob[]
   postFitVals       PostFitValidation[]
+  finalQualJobs     FinalQualificationJob[]
+  finalQualLeads    FinalQualifiedLead[]
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, status])
@@ -344,6 +367,7 @@ model Lead {
   companyIdentity CompanyIdentity?        @relation(fields: [companyIdentityId], references: [id], onDelete: SetNull)
   titleQuals      TitleQualification[]
   postFitVals     PostFitValidation[]
+  finalQualLeads  FinalQualifiedLead[]
 
   @@unique([importJobId, sourceRowNumber])
   @@index([campaignId, preprocessingStatus])
@@ -509,6 +533,7 @@ model CompanyQualificationJob {
   results        CompanyQualification[]
   titleQualJobs  TitleQualificationJob[]
   postFitValJobs PostFitValidationJob[]
+  finalQualJobs  FinalQualificationJob[]
 
   @@index([campaignId, createdAt])
   @@index([status])
@@ -550,6 +575,7 @@ model CompanyQualification {
   promptVersion   EvaluationPromptVersion @relation(fields: [promptVersionId], references: [id], onDelete: Restrict)
   titleQuals      TitleQualification[]
   postFitVals     PostFitValidation[]
+  finalQualLeads  FinalQualifiedLead[]
 
   @@unique([jobId, companyIdentityId])
   @@index([jobId, status, sequenceNumber])
@@ -590,6 +616,7 @@ model TitleQualificationJob {
   promptVersion  EvaluationPromptVersion @relation(fields: [promptVersionId], references: [id], onDelete: Restrict)
   results        TitleQualification[]
   postFitValJobs PostFitValidationJob[]
+  finalQualJobs  FinalQualificationJob[]
 
   @@index([campaignId, createdAt])
   @@index([status])
@@ -631,6 +658,7 @@ model TitleQualification {
   companyQualification CompanyQualification    @relation(fields: [companyQualificationId], references: [id], onDelete: Cascade)
   promptVersion        EvaluationPromptVersion @relation(fields: [promptVersionId], references: [id], onDelete: Restrict)
   postFitVals          PostFitValidation[]
+  finalQualLeads       FinalQualifiedLead[]
 
   @@unique([jobId, leadId])
   @@index([jobId, status, sequenceNumber])
@@ -671,6 +699,7 @@ model PostFitValidationJob {
   companyQualJob CompanyQualificationJob @relation(fields: [companyQualificationJobId], references: [id], onDelete: Restrict)
   titleQualJob   TitleQualificationJob   @relation(fields: [titleQualificationJobId], references: [id], onDelete: Restrict)
   results        PostFitValidation[]
+  finalQualJobs  FinalQualificationJob[]
 
   @@index([campaignId, createdAt])
   @@index([status])
@@ -716,11 +745,116 @@ model PostFitValidation {
   companyIdentity      CompanyIdentity      @relation(fields: [companyIdentityId], references: [id], onDelete: Cascade)
   companyQualification CompanyQualification @relation(fields: [companyQualificationId], references: [id], onDelete: Cascade)
   titleQualification   TitleQualification   @relation(fields: [titleQualificationId], references: [id], onDelete: Cascade)
+  finalQualLeads       FinalQualifiedLead[]
 
   @@unique([jobId, leadId])
   @@index([jobId, status, sequenceNumber])
   @@index([campaignId, overallStatus])
   @@index([campaignId, jobId])
   @@index([jobId, overallStatus, rejectionReason])
+  @@index([leadId])
+}
+
+model FinalQualificationJob {
+  id                         String                      @id @default(cuid())
+  campaignId                 String
+  importJobId                String
+  companyQualificationJobId  String
+  titleQualificationJobId    String
+  postFitValidationJobId     String
+  icpAnalysisId              String
+  companyPromptVersionId     String
+  companyPromptVersionNumber Int
+  companyPromptName          String
+  titlePromptVersionId       String
+  titlePromptVersionNumber   Int
+  titlePromptName            String
+  funnelSnapshot             Json
+  status                     FinalQualificationJobStatus @default(PENDING)
+  totalEligibleLeads         Int                         @default(0)
+  processedLeads             Int                         @default(0)
+  qualifiedCount             Int                         @default(0)
+  excludedCount              Int                         @default(0)
+  failedCount                Int                         @default(0)
+  batchSize                  Int                         @default(100)
+  currentBatch               Int                         @default(0)
+  lastCompletedCheckpoint    Int                         @default(0)
+  activeLockId               String?
+  lockExpiresAt              DateTime?
+  pauseRequested             Boolean                     @default(false)
+  cancelRequested            Boolean                     @default(false)
+  errorSummary               String?
+  startedAt                  DateTime?
+  completedAt                DateTime?
+  createdAt                  DateTime                    @default(now())
+  updatedAt                  DateTime                    @updatedAt
+
+  campaign       Campaign                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  companyQualJob CompanyQualificationJob @relation(fields: [companyQualificationJobId], references: [id], onDelete: Restrict)
+  titleQualJob   TitleQualificationJob   @relation(fields: [titleQualificationJobId], references: [id], onDelete: Restrict)
+  postFitJob     PostFitValidationJob    @relation(fields: [postFitValidationJobId], references: [id], onDelete: Restrict)
+  results        FinalQualifiedLead[]
+
+  @@index([campaignId, createdAt])
+  @@index([status])
+  @@index([postFitValidationJobId])
+}
+
+model FinalQualifiedLead {
+  id                           String                       @id @default(cuid())
+  campaignId                   String
+  jobId                        String
+  importJobId                  String
+  leadId                       String
+  companyQualificationId       String
+  titleQualificationId         String
+  postFitValidationId          String
+  sequenceNumber               Int
+  status                       FinalQualificationItemStatus @default(PENDING)
+  decision                     FinalQualificationDecision?
+  originalPersonName           String?
+  cleanedPersonName            String?
+  originalJobTitle             String
+  evaluatedJobTitle            String
+  originalCompanyName          String?
+  cleanedCompanyName           String?
+  email                        String
+  emailDomain                  String?
+  companyDomain                String?
+  companyFitStatus             CompanyFitStatus
+  companyFitScore              Int?
+  companyFitReasoning          String?                      @db.Text
+  titleFitClassification       TitleFitClassification
+  matchedDecisionMakerCategory String?
+  titleFitReasoning            String?                      @db.Text
+  personalEmailResult          PersonalEmailCheckResult
+  domainMatchResult            DomainMatchCheckResult
+  domainMatchExplanation       String?
+  postFitOverallStatus         PostFitOverallStatus
+  companyPromptVersionId       String
+  companyPromptVersionNumber   Int
+  companyPromptName            String
+  titlePromptVersionId         String
+  titlePromptVersionNumber     Int
+  titlePromptName              String
+  auditMetadata                Json?
+  qualifiedAt                  DateTime?
+  retryCount                   Int                          @default(0)
+  errorCode                    String?
+  errorMessage                 String?
+  createdAt                    DateTime                     @default(now())
+  updatedAt                    DateTime                     @updatedAt
+
+  campaign             Campaign              @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  job                  FinalQualificationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  lead                 Lead                  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  companyQualification CompanyQualification  @relation(fields: [companyQualificationId], references: [id], onDelete: Cascade)
+  titleQualification   TitleQualification    @relation(fields: [titleQualificationId], references: [id], onDelete: Cascade)
+  postFitValidation    PostFitValidation     @relation(fields: [postFitValidationId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, leadId])
+  @@index([jobId, status, sequenceNumber])
+  @@index([jobId, companyFitStatus])
+  @@index([campaignId, jobId])
   @@index([leadId])
 }

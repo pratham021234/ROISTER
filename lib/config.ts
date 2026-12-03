@@ -38,6 +38,13 @@ export const POST_FIT_VALIDATION_CONFIG = {
   lockLeaseMs: 2 * 60 * 1000,
 } as const;
 
+export const FINAL_QUALIFICATION_CONFIG = {
+  batchSize: 100,
+  concurrency: 10,
+  exportChunkSize: 200,
+  lockLeaseMs: 2 * 60 * 1000,
+} as const;
+
 export const APP_CONFIG = {
   brandName: "roister.",
   brandTagline: "Outbound Lead Qualification Workspace",
@@ -48,4 +55,5 @@ export const APP_CONFIG = {
   companyQualification: COMPANY_QUALIFICATION_CONFIG,
   titleQualification: TITLE_QUALIFICATION_CONFIG,
   postFitValidation: POST_FIT_VALIDATION_CONFIG,
+  finalQualification: FINAL_QUALIFICATION_CONFIG,
 } as const;
