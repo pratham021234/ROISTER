@@ -134,6 +134,7 @@ interface MockQualJob {
   lastCompletedCheckpoint: number;
   activeLockId: string | null;
   lockExpiresAt: Date | null;
+  pauseRequested: boolean;
   cancelRequested: boolean;
   errorSummary: string | null;
   startedAt: Date | null;
@@ -295,7 +296,8 @@ vi.mock("@/lib/db", () => ({
             lastCompletedCheckpoint: 0,
             activeLockId: null,
             lockExpiresAt: null,
-            cancelRequested: false,
+            pauseRequested: Boolean(data.pauseRequested ?? false),
+            cancelRequested: Boolean(data.cancelRequested ?? false),
             errorSummary: null,
             startedAt: null,
             completedAt: null,
@@ -317,6 +319,9 @@ vi.mock("@/lib/db", () => ({
           where: {
             id: string;
             activeLockId?: string;
+            pauseRequested?: boolean;
+            cancelRequested?: boolean;
+            status?: string | { in: string[] };
             OR?: Array<{ activeLockId: null } | { lockExpiresAt: { lt: Date } }>;
           };
           data: Partial<MockQualJob>;
@@ -326,6 +331,24 @@ vi.mock("@/lib/db", () => ({
 
           if (where.activeLockId !== undefined && target.activeLockId !== where.activeLockId) {
             return { count: 0 };
+          }
+          if (
+            where.pauseRequested !== undefined &&
+            target.pauseRequested !== where.pauseRequested
+          ) {
+            return { count: 0 };
+          }
+          if (
+            where.cancelRequested !== undefined &&
+            target.cancelRequested !== where.cancelRequested
+          ) {
+            return { count: 0 };
+          }
+          if (where.status !== undefined) {
+            const allowed = typeof where.status === "string" ? [where.status] : where.status.in;
+            if (!allowed.includes(target.status)) {
+              return { count: 0 };
+            }
           }
           if (where.OR) {
             const now = Date.now();

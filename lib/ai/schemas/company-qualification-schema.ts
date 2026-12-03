@@ -36,7 +36,7 @@ export const companyQualificationOutputSchema = z
       "POOR_FIT",
       "INSUFFICIENT_INFORMATION",
     ]),
-    companyFitScore: z.number().int().min(0).max(100),
+    companyFitScore: z.number().int().min(0).max(100).nullable(),
     confidence: z.enum(["HIGH", "MEDIUM", "LOW"]),
     verdict: z.string().trim().min(5).max(500),
     reasoningSummary: z.string().trim().min(10).max(2000),
@@ -49,24 +49,51 @@ export const companyQualificationOutputSchema = z
     uncertaintyNotes: z.string().trim().min(1),
   })
   .superRefine((val, ctx) => {
+    if (val.companyFitStatus === "INSUFFICIENT_INFORMATION") {
+      if (val.companyFitScore !== null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["companyFitScore"],
+          message:
+            "INSUFFICIENT_INFORMATION must have companyFitScore set to null so missing evidence is not represented as a low-fit score.",
+        });
+      }
+      if (val.missingInformation.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["missingInformation"],
+          message: "INSUFFICIENT_INFORMATION requires at least one entry in missingInformation.",
+        });
+      }
+      if (val.confidence === "HIGH") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["confidence"],
+          message:
+            "INSUFFICIENT_INFORMATION cannot be marked HIGH confidence when critical evidence is missing.",
+        });
+      }
+      return;
+    }
+
     const band = COMPANY_QUALIFICATION_CONFIG.scoreBands[val.companyFitStatus];
-    if (val.companyFitScore < band.min || val.companyFitScore > band.max) {
+    if (val.companyFitScore === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["companyFitScore"],
-        message: `Score ${val.companyFitScore} is outside the required ${band.min}-${band.max} range for ${val.companyFitStatus}.`,
+        message: `${val.companyFitStatus} requires an integer score between ${band.min} and ${band.max}.`,
       });
+      return;
     }
 
-    if (
-      val.companyFitStatus === "INSUFFICIENT_INFORMATION" &&
-      val.missingInformation.length === 0
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["missingInformation"],
-        message: "INSUFFICIENT_INFORMATION requires at least one entry in missingInformation.",
-      });
+    if (band.min !== null && band.max !== null) {
+      if (val.companyFitScore < band.min || val.companyFitScore > band.max) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["companyFitScore"],
+          message: `Score ${val.companyFitScore} is outside the required ${band.min}-${band.max} range for ${val.companyFitStatus}.`,
+        });
+      }
     }
   });
 

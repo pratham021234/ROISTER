@@ -60,6 +60,7 @@ export interface CompanyQualificationStatusData {
     promptVersionId: string;
     promptVersionNumber: number;
     promptName: string;
+    pauseRequested: boolean;
     cancelRequested: boolean;
     errorSummary: string | null;
     startedAt: string | null;
@@ -167,6 +168,10 @@ export async function getCompanyQualificationStatus(
   const icpApproved = Boolean(analysis?.status === "APPROVED" && analysis.approvedProfile);
   const validLeadsCount = latestImport?.remainingRows ?? 0;
 
+  if (jobId && !job) {
+    throw new QualificationNotFoundError("Company qualification job not found for this campaign.");
+  }
+
   let jobSummary: CompanyQualificationStatusData["job"] = null;
   if (job) {
     const grouped = await db.companyQualification.groupBy({
@@ -207,6 +212,7 @@ export async function getCompanyQualificationStatus(
       promptVersionId: job.promptVersionId,
       promptVersionNumber: job.promptVersion.version,
       promptName: job.promptVersion.name,
+      pauseRequested: job.pauseRequested,
       cancelRequested: job.cancelRequested,
       errorSummary: job.errorSummary,
       startedAt: job.startedAt?.toISOString() ?? null,
@@ -244,14 +250,16 @@ export async function startCompanyQualificationJob(
   const existingActive = await db.companyQualificationJob.findFirst({
     where: {
       campaignId,
-      status: { in: ["PENDING", "RUNNING"] },
+      status: { in: ["PENDING", "RUNNING", "PAUSED"] },
     },
-    select: { id: true },
+    select: { id: true, status: true },
   });
 
   if (existingActive) {
     throw new QualificationJobConflictError(
-      "A company qualification job is already pending or running for this campaign."
+      existingActive.status === "PAUSED"
+        ? "A paused company qualification job already exists for this campaign. Resume or cancel it before starting a new run."
+        : "A company qualification job is already pending or running for this campaign."
     );
   }
 
@@ -388,6 +396,8 @@ export async function startCompanyQualificationJob(
         status: "PENDING",
         totalCompanies: uniqueCompanies.length,
         batchSize,
+        pauseRequested: false,
+        cancelRequested: false,
       },
     });
 
@@ -457,26 +467,55 @@ export async function processCompanyQualificationChunk(params: {
   if (
     job.status === "COMPLETED" ||
     job.status === "COMPLETED_WITH_ERRORS" ||
-    job.status === "CANCELLED"
+    job.status === "CANCELLED" ||
+    job.status === "FAILED"
   ) {
     return getCompanyQualificationStatus(params.campaignId, params.workspaceId, job.id);
   }
 
+  const now = new Date();
+  const hasLiveLock = Boolean(job.activeLockId && job.lockExpiresAt && job.lockExpiresAt > now);
+
   if (job.cancelRequested) {
-    await db.companyQualificationJob.update({
-      where: { id: job.id },
-      data: { status: "CANCELLED" },
-    });
+    if (!hasLiveLock) {
+      await db.companyQualificationJob.updateMany({
+        where: {
+          id: job.id,
+          OR: [{ activeLockId: null }, { lockExpiresAt: { lt: now } }],
+        },
+        data: {
+          status: "CANCELLED",
+          pauseRequested: false,
+          activeLockId: null,
+          lockExpiresAt: null,
+        },
+      });
+    }
+    return getCompanyQualificationStatus(params.campaignId, params.workspaceId, job.id);
+  }
+
+  if (job.status === "PAUSED" || job.pauseRequested) {
+    if (job.status !== "PAUSED" && !hasLiveLock) {
+      await db.companyQualificationJob.updateMany({
+        where: {
+          id: job.id,
+          OR: [{ activeLockId: null }, { lockExpiresAt: { lt: now } }],
+        },
+        data: { status: "PAUSED", activeLockId: null, lockExpiresAt: null },
+      });
+    }
     return getCompanyQualificationStatus(params.campaignId, params.workspaceId, job.id);
   }
 
   const lockId = crypto.randomUUID();
-  const now = new Date();
   const expiresAt = new Date(now.getTime() + COMPANY_QUALIFICATION_CONFIG.lockLeaseMs);
 
   const lockResult = await db.companyQualificationJob.updateMany({
     where: {
       id: job.id,
+      status: { in: ["PENDING", "RUNNING"] },
+      pauseRequested: false,
+      cancelRequested: false,
       OR: [{ activeLockId: null }, { lockExpiresAt: { lt: now } }],
     },
     data: {
@@ -489,14 +528,39 @@ export async function processCompanyQualificationChunk(params: {
   });
 
   if (lockResult.count !== 1) {
+    const refreshed = await db.companyQualificationJob.findUnique({ where: { id: job.id } });
+    if (
+      refreshed &&
+      (refreshed.status === "PAUSED" ||
+        refreshed.pauseRequested ||
+        refreshed.cancelRequested ||
+        refreshed.status === "CANCELLED" ||
+        refreshed.status === "COMPLETED" ||
+        refreshed.status === "COMPLETED_WITH_ERRORS")
+    ) {
+      return getCompanyQualificationStatus(params.campaignId, params.workspaceId, job.id);
+    }
     throw new QualificationJobConflictError(
       "Another qualification chunk is currently processing for this job."
     );
   }
 
+  let leaseLost = false;
+
   try {
     const approvedIcp: IcpProfile = icpProfileSchema.parse(job.icpSnapshot);
     const chunkSize = params.batchSize ?? job.batchSize;
+
+    // Crash recovery: reclaim any orphaned PROCESSING items left behind by an expired/crashed worker.
+    await db.companyQualification.updateMany({
+      where: {
+        jobId: job.id,
+        status: "PROCESSING",
+      },
+      data: {
+        status: "PENDING",
+      },
+    });
 
     const pendingItems = await db.companyQualification.findMany({
       where: {
@@ -514,7 +578,7 @@ export async function processCompanyQualificationChunk(params: {
 
     if (pendingItems.length > 0) {
       await db.companyQualification.updateMany({
-        where: { id: { in: pendingItems.map((item) => item.id) } },
+        where: { id: { in: pendingItems.map((item) => item.id) }, status: "PENDING" },
         data: { status: "PROCESSING" },
       });
 
@@ -522,9 +586,28 @@ export async function processCompanyQualificationChunk(params: {
         pendingItems,
         COMPANY_QUALIFICATION_CONFIG.concurrency,
         async (item) => {
-          if (quotaExhausted) {
-            await db.companyQualification.update({
-              where: { id: item.id },
+          const liveState = await db.companyQualificationJob.findUnique({
+            where: { id: job.id },
+            select: {
+              activeLockId: true,
+              lockExpiresAt: true,
+              cancelRequested: true,
+              pauseRequested: true,
+            },
+          });
+
+          if (
+            !liveState ||
+            liveState.activeLockId !== lockId ||
+            (liveState.lockExpiresAt && liveState.lockExpiresAt <= new Date())
+          ) {
+            leaseLost = true;
+            return;
+          }
+
+          if (quotaExhausted || liveState.cancelRequested || liveState.pauseRequested) {
+            await db.companyQualification.updateMany({
+              where: { id: { in: [item.id] }, status: "PROCESSING" },
               data: { status: "PENDING" },
             });
             return;
@@ -549,6 +632,8 @@ export async function processCompanyQualificationChunk(params: {
             });
 
             const out = evaluated.output;
+            const persistedScore =
+              out.companyFitStatus === "INSUFFICIENT_INFORMATION" ? null : out.companyFitScore;
             const keySignal =
               out.positiveSignals[0] ??
               out.disqualificationReasons[0] ??
@@ -556,31 +641,62 @@ export async function processCompanyQualificationChunk(params: {
               out.missingInformation[0] ??
               out.verdict;
 
-            await db.companyQualification.update({
-              where: { id: item.id },
-              data: {
-                status: "COMPLETED",
-                fitStatus: out.companyFitStatus,
-                score: out.companyFitScore,
-                confidence: out.confidence,
-                verdict: out.verdict,
-                reasoningSummary: out.reasoningSummary,
-                keySignal: keySignal.slice(0, 240),
-                criterionEvaluations: out.criterionEvaluations as unknown as Prisma.InputJsonValue,
-                positiveSignals: out.positiveSignals as unknown as Prisma.InputJsonValue,
-                negativeSignals: out.negativeSignals as unknown as Prisma.InputJsonValue,
-                missingInformation: out.missingInformation as unknown as Prisma.InputJsonValue,
-                supportingEvidence: out.supportingEvidence as unknown as Prisma.InputJsonValue,
-                disqualificationReasons:
-                  out.disqualificationReasons as unknown as Prisma.InputJsonValue,
-                uncertaintyNotes: out.uncertaintyNotes,
-                rawOutput: { rawText: evaluated.rawText } as Prisma.InputJsonValue,
-                model: evaluated.model,
-                errorCode: null,
-                errorMessage: null,
-                evaluatedAt: new Date(),
-              },
+            const committed = await db.$transaction(async (tx) => {
+              const checkNow = new Date();
+              const renewed = await tx.companyQualificationJob.updateMany({
+                where: {
+                  id: job.id,
+                  activeLockId: lockId,
+                },
+                data: {
+                  lockExpiresAt: new Date(
+                    checkNow.getTime() + COMPANY_QUALIFICATION_CONFIG.lockLeaseMs
+                  ),
+                },
+              });
+
+              const postCheck = await tx.companyQualificationJob.findUnique({
+                where: { id: job.id },
+                select: { activeLockId: true },
+              });
+
+              if (renewed.count !== 1 || postCheck?.activeLockId !== lockId) {
+                return false;
+              }
+
+              const updatedItem = await tx.companyQualification.updateMany({
+                where: { id: { in: [item.id] }, status: "PROCESSING" },
+                data: {
+                  status: "COMPLETED",
+                  fitStatus: out.companyFitStatus,
+                  score: persistedScore,
+                  confidence: out.confidence,
+                  verdict: out.verdict,
+                  reasoningSummary: out.reasoningSummary,
+                  keySignal: keySignal.slice(0, 240),
+                  criterionEvaluations:
+                    out.criterionEvaluations as unknown as Prisma.InputJsonValue,
+                  positiveSignals: out.positiveSignals as unknown as Prisma.InputJsonValue,
+                  negativeSignals: out.negativeSignals as unknown as Prisma.InputJsonValue,
+                  missingInformation: out.missingInformation as unknown as Prisma.InputJsonValue,
+                  supportingEvidence: out.supportingEvidence as unknown as Prisma.InputJsonValue,
+                  disqualificationReasons:
+                    out.disqualificationReasons as unknown as Prisma.InputJsonValue,
+                  uncertaintyNotes: out.uncertaintyNotes,
+                  rawOutput: { rawText: evaluated.rawText } as Prisma.InputJsonValue,
+                  model: evaluated.model,
+                  errorCode: null,
+                  errorMessage: null,
+                  evaluatedAt: checkNow,
+                },
+              });
+
+              return updatedItem.count === 1;
             });
+
+            if (!committed) {
+              leaseLost = true;
+            }
           } catch (err: unknown) {
             const errorCode =
               typeof err === "object" && err !== null && "code" in err
@@ -593,81 +709,152 @@ export async function processCompanyQualificationChunk(params: {
               quotaExhausted = true;
             }
 
-            await db.companyQualification.update({
-              where: { id: item.id },
-              data: {
-                status: "FAILED",
-                errorCode,
-                errorMessage,
-                retryCount: { increment: 1 },
-                evaluatedAt: new Date(),
-              },
+            const committed = await db.$transaction(async (tx) => {
+              const checkNow = new Date();
+              const renewed = await tx.companyQualificationJob.updateMany({
+                where: {
+                  id: job.id,
+                  activeLockId: lockId,
+                },
+                data: {
+                  lockExpiresAt: new Date(
+                    checkNow.getTime() + COMPANY_QUALIFICATION_CONFIG.lockLeaseMs
+                  ),
+                },
+              });
+
+              if (renewed.count !== 1) {
+                return false;
+              }
+
+              const updatedItem = await tx.companyQualification.updateMany({
+                where: { id: { in: [item.id] }, status: "PROCESSING" },
+                data: {
+                  status: "FAILED",
+                  errorCode,
+                  errorMessage,
+                  retryCount: item.retryCount + 1,
+                  evaluatedAt: checkNow,
+                },
+              });
+
+              return updatedItem.count === 1;
             });
+
+            if (!committed) {
+              leaseLost = true;
+            }
           }
         }
       );
     }
 
-    const [latestJobState, statusCounts, maxSeqAgg] = await Promise.all([
-      db.companyQualificationJob.findUnique({
-        where: { id: job.id },
-        select: { cancelRequested: true, currentBatch: true },
-      }),
-      db.companyQualification.groupBy({
-        by: ["status"],
-        where: { jobId: job.id },
-        _count: { _all: true },
-      }),
-      db.companyQualification.aggregate({
-        where: { jobId: job.id, status: { in: ["COMPLETED", "FAILED"] } },
-        _max: { sequenceNumber: true },
-      }),
-    ]);
-
-    let successfulCompanies = 0;
-    let failedCompanies = 0;
-    let pendingRemaining = 0;
-
-    for (const row of statusCounts) {
-      if (row.status === "COMPLETED") successfulCompanies += row._count._all;
-      else if (row.status === "FAILED") failedCompanies += row._count._all;
-      else pendingRemaining += row._count._all;
+    if (leaseLost) {
+      throw new QualificationJobConflictError(
+        "Worker lease was lost before the batch completed; stale writes were prevented."
+      );
     }
 
-    const processedCompanies = successfulCompanies + failedCompanies;
-    const cancelRequested = Boolean(latestJobState?.cancelRequested);
-    const nextBatch =
-      (latestJobState?.currentBatch ?? job.currentBatch) + (pendingItems.length > 0 ? 1 : 0);
-    const checkpoint = maxSeqAgg._max.sequenceNumber ?? job.lastCompletedCheckpoint;
+    const committedChunk = await db.$transaction(async (tx) => {
+      const [latestJobState, allOrderedItems] = await Promise.all([
+        tx.companyQualificationJob.findUnique({
+          where: { id: job.id },
+          select: {
+            activeLockId: true,
+            cancelRequested: true,
+            pauseRequested: true,
+            currentBatch: true,
+            lastCompletedCheckpoint: true,
+          },
+        }),
+        tx.companyQualification.findMany({
+          where: { jobId: job.id },
+          orderBy: { sequenceNumber: "asc" },
+          select: { sequenceNumber: true, status: true },
+        }),
+      ]);
 
-    let nextStatus: CompanyQualificationJobStatus = "RUNNING";
-    let completedAt: Date | null = null;
-    let errorSummary: string | null = null;
+      if (!latestJobState || latestJobState.activeLockId !== lockId) {
+        return false;
+      }
 
-    if (cancelRequested) {
-      nextStatus = "CANCELLED";
-    } else if (quotaExhausted && pendingRemaining > 0) {
-      nextStatus = "PAUSED";
-      errorSummary =
-        "Paused automatically because Gemini API quota was exhausted. Retry or resume once quota is restored.";
-    } else if (pendingRemaining === 0) {
-      nextStatus = failedCompanies > 0 ? "COMPLETED_WITH_ERRORS" : "COMPLETED";
-      completedAt = new Date();
-    }
+      let successfulCompanies = 0;
+      let failedCompanies = 0;
+      let pendingRemaining = 0;
 
-    await db.companyQualificationJob.update({
-      where: { id: job.id },
-      data: {
-        status: nextStatus,
-        processedCompanies,
-        successfulCompanies,
-        failedCompanies,
-        currentBatch: nextBatch,
-        lastCompletedCheckpoint: checkpoint,
-        errorSummary,
-        completedAt,
-      },
+      for (const row of allOrderedItems) {
+        if (row.status === "COMPLETED") {
+          successfulCompanies += 1;
+        } else if (row.status === "FAILED") {
+          failedCompanies += 1;
+        } else {
+          pendingRemaining += 1;
+        }
+      }
+
+      // Advance checkpoint only across a contiguous prefix of committed COMPLETED/FAILED items.
+      let contiguousCheckpoint = 0;
+      for (const row of allOrderedItems) {
+        if (
+          (row.status === "COMPLETED" || row.status === "FAILED") &&
+          row.sequenceNumber === contiguousCheckpoint + 1
+        ) {
+          contiguousCheckpoint = row.sequenceNumber;
+        } else {
+          break;
+        }
+      }
+
+      const processedCompanies = successfulCompanies + failedCompanies;
+      const cancelRequested = Boolean(latestJobState.cancelRequested);
+      const pauseRequested = Boolean(latestJobState.pauseRequested);
+      const nextBatch = latestJobState.currentBatch + (pendingItems.length > 0 ? 1 : 0);
+
+      let nextStatus: CompanyQualificationJobStatus = "RUNNING";
+      let nextPauseRequested = pauseRequested;
+      let completedAt: Date | null = null;
+      let errorSummary: string | null = null;
+
+      if (cancelRequested) {
+        nextStatus = "CANCELLED";
+        nextPauseRequested = false;
+      } else if (quotaExhausted && pendingRemaining > 0) {
+        nextStatus = "PAUSED";
+        nextPauseRequested = true;
+        errorSummary =
+          "Paused automatically because Gemini API quota was exhausted. Retry or resume once quota is restored.";
+      } else if (pauseRequested && pendingRemaining > 0) {
+        nextStatus = "PAUSED";
+        errorSummary = "Paused manually. Resume to continue from the last completed checkpoint.";
+      } else if (pendingRemaining === 0) {
+        nextStatus = failedCompanies > 0 ? "COMPLETED_WITH_ERRORS" : "COMPLETED";
+        nextPauseRequested = false;
+        completedAt = new Date();
+      }
+
+      const updated = await tx.companyQualificationJob.updateMany({
+        where: { id: job.id, activeLockId: lockId },
+        data: {
+          status: nextStatus,
+          pauseRequested: nextPauseRequested,
+          processedCompanies,
+          successfulCompanies,
+          failedCompanies,
+          currentBatch: nextBatch,
+          lastCompletedCheckpoint: contiguousCheckpoint,
+          errorSummary,
+          completedAt,
+        },
+      });
+
+      return updated.count === 1;
     });
+
+    if (!committedChunk) {
+      throw new QualificationJobConflictError(
+        "Worker lease expired before job checkpoint could be committed."
+      );
+    }
 
     return getCompanyQualificationStatus(params.campaignId, params.workspaceId, job.id);
   } finally {
@@ -676,6 +863,143 @@ export async function processCompanyQualificationChunk(params: {
       data: { activeLockId: null, lockExpiresAt: null },
     });
   }
+}
+
+export async function pauseCompanyQualificationJob(
+  campaignId: string,
+  workspaceId: string,
+  jobId?: string
+): Promise<CompanyQualificationStatusData> {
+  await requireCampaignForWorkspace(campaignId, workspaceId);
+  const db = getDb();
+
+  const job = await db.companyQualificationJob.findFirst({
+    where: {
+      campaignId,
+      ...(jobId ? { id: jobId } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!job) {
+    throw new QualificationNotFoundError("No company qualification job found to pause.");
+  }
+
+  if (
+    job.status === "COMPLETED" ||
+    job.status === "COMPLETED_WITH_ERRORS" ||
+    job.status === "CANCELLED" ||
+    job.status === "FAILED"
+  ) {
+    throw new QualificationJobConflictError(
+      "Completed or cancelled company qualification jobs cannot be paused."
+    );
+  }
+
+  if (job.status === "PAUSED" && job.pauseRequested) {
+    return getCompanyQualificationStatus(campaignId, workspaceId, job.id);
+  }
+
+  const now = new Date();
+  const immediatePause = await db.companyQualificationJob.updateMany({
+    where: {
+      id: job.id,
+      status: { in: ["PENDING", "RUNNING", "PAUSED"] },
+      OR: [{ activeLockId: null }, { lockExpiresAt: { lt: now } }],
+    },
+    data: {
+      status: "PAUSED",
+      pauseRequested: true,
+      activeLockId: null,
+      lockExpiresAt: null,
+      errorSummary: "Paused manually. Resume to continue from the last completed checkpoint.",
+    },
+  });
+
+  if (immediatePause.count === 0) {
+    await db.companyQualificationJob.updateMany({
+      where: {
+        id: job.id,
+        status: { in: ["PENDING", "RUNNING"] },
+      },
+      data: {
+        pauseRequested: true,
+      },
+    });
+  }
+
+  return getCompanyQualificationStatus(campaignId, workspaceId, job.id);
+}
+
+export async function resumeCompanyQualificationJob(
+  campaignId: string,
+  workspaceId: string,
+  jobId?: string
+): Promise<CompanyQualificationStatusData> {
+  await requireCampaignForWorkspace(campaignId, workspaceId);
+  const db = getDb();
+
+  const job = await db.companyQualificationJob.findFirst({
+    where: {
+      campaignId,
+      ...(jobId ? { id: jobId } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!job) {
+    throw new QualificationNotFoundError("No company qualification job found to resume.");
+  }
+
+  if (
+    job.status === "COMPLETED" ||
+    job.status === "COMPLETED_WITH_ERRORS" ||
+    job.status === "CANCELLED" ||
+    job.status === "FAILED" ||
+    job.cancelRequested
+  ) {
+    throw new QualificationJobConflictError(
+      "Cancelled, failed, or already completed qualification jobs cannot be resumed."
+    );
+  }
+
+  const now = new Date();
+  const resumed = await db.$transaction(async (tx) => {
+    const updated = await tx.companyQualificationJob.updateMany({
+      where: {
+        id: job.id,
+        status: { in: ["PAUSED", "PENDING", "RUNNING"] },
+        cancelRequested: false,
+        OR: [{ activeLockId: null }, { lockExpiresAt: { lt: now } }],
+      },
+      data: {
+        status: "PENDING",
+        pauseRequested: false,
+        activeLockId: null,
+        lockExpiresAt: null,
+        errorSummary: null,
+      },
+    });
+
+    if (updated.count !== 1) {
+      return false;
+    }
+
+    await tx.companyQualification.updateMany({
+      where: { jobId: job.id, status: "PROCESSING" },
+      data: { status: "PENDING" },
+    });
+
+    return true;
+  });
+
+  if (!resumed) {
+    throw new QualificationJobConflictError(
+      "Cannot resume while an active qualification chunk is still running."
+    );
+  }
+
+  return getCompanyQualificationStatus(campaignId, workspaceId, job.id);
 }
 
 export async function retryFailedCompanyQualifications(
@@ -698,13 +1022,46 @@ export async function retryFailedCompanyQualifications(
     throw new QualificationNotFoundError("No company qualification job found to retry.");
   }
 
-  if (job.activeLockId && job.lockExpiresAt && job.lockExpiresAt > new Date()) {
+  if (job.status === "CANCELLED" || job.cancelRequested) {
+    throw new QualificationJobConflictError(
+      "Cancelled company qualification jobs cannot be retried."
+    );
+  }
+
+  const now = new Date();
+  if (job.activeLockId && job.lockExpiresAt && job.lockExpiresAt > now) {
     throw new QualificationJobConflictError(
       "Cannot retry while an active qualification chunk is currently running."
     );
   }
 
   await db.$transaction(async (tx) => {
+    const lockFree = await tx.companyQualificationJob.updateMany({
+      where: {
+        id: job.id,
+        cancelRequested: false,
+        OR: [{ activeLockId: null }, { lockExpiresAt: { lt: now } }],
+      },
+      data: {
+        activeLockId: null,
+        lockExpiresAt: null,
+      },
+    });
+
+    if (lockFree.count !== 1) {
+      throw new QualificationJobConflictError(
+        "Cannot retry while an active qualification chunk is currently running."
+      );
+    }
+
+    const failedCount = await tx.companyQualification.count({
+      where: { jobId: job.id, status: "FAILED" },
+    });
+
+    if (failedCount === 0) {
+      throw new QualificationJobConflictError("There are no failed company evaluations to retry.");
+    }
+
     await tx.companyQualification.updateMany({
       where: { jobId: job.id, status: "FAILED" },
       data: {
@@ -712,6 +1069,11 @@ export async function retryFailedCompanyQualifications(
         errorCode: null,
         errorMessage: null,
       },
+    });
+
+    await tx.companyQualification.updateMany({
+      where: { jobId: job.id, status: "PROCESSING" },
+      data: { status: "PENDING" },
     });
 
     const successfulCount = await tx.companyQualification.count({
@@ -725,6 +1087,7 @@ export async function retryFailedCompanyQualifications(
         processedCompanies: successfulCount,
         successfulCompanies: successfulCount,
         failedCompanies: 0,
+        pauseRequested: false,
         cancelRequested: false,
         errorSummary: null,
         completedAt: null,
@@ -755,19 +1118,41 @@ export async function cancelCompanyQualificationJob(
     throw new QualificationNotFoundError("No company qualification job found to cancel.");
   }
 
-  const hasLiveLock = Boolean(
-    job.activeLockId && job.lockExpiresAt && job.lockExpiresAt > new Date()
-  );
+  if (
+    job.status === "COMPLETED" ||
+    job.status === "COMPLETED_WITH_ERRORS" ||
+    job.status === "CANCELLED"
+  ) {
+    throw new QualificationJobConflictError(
+      "Completed or already cancelled company qualification jobs cannot be cancelled."
+    );
+  }
 
-  await db.companyQualificationJob.update({
-    where: { id: job.id },
+  const now = new Date();
+  const immediateCancel = await db.companyQualificationJob.updateMany({
+    where: {
+      id: job.id,
+      OR: [{ activeLockId: null }, { lockExpiresAt: { lt: now } }],
+    },
     data: {
       cancelRequested: true,
-      ...(!hasLiveLock && job.status !== "COMPLETED" && job.status !== "COMPLETED_WITH_ERRORS"
-        ? { status: "CANCELLED" }
-        : {}),
+      pauseRequested: false,
+      status: "CANCELLED",
+      activeLockId: null,
+      lockExpiresAt: null,
+      errorSummary: null,
     },
   });
+
+  if (immediateCancel.count === 0) {
+    await db.companyQualificationJob.update({
+      where: { id: job.id },
+      data: {
+        cancelRequested: true,
+        pauseRequested: false,
+      },
+    });
+  }
 
   return getCompanyQualificationStatus(campaignId, workspaceId, job.id);
 }
@@ -793,6 +1178,10 @@ export async function listCompanyQualificationResults(params: {
     orderBy: { createdAt: "desc" },
     select: { id: true },
   });
+
+  if (params.jobId && !targetJob) {
+    throw new QualificationNotFoundError("Company qualification job not found for this campaign.");
+  }
 
   if (!targetJob) {
     return {

@@ -10,6 +10,7 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  Pause,
   Play,
   RefreshCw,
   Search,
@@ -135,9 +136,13 @@ function getConfidenceBadge(confidence: CompanyFitConfidence | null): BadgeVaria
 export function CompanyQualificationWorkspace({
   initialStatus,
   geminiConfigured,
+  initialResults = [],
+  initialDetail = null,
 }: {
   initialStatus: CompanyQualificationStatusData;
   geminiConfigured: boolean;
+  initialResults?: CompanyQualificationResultSummary[];
+  initialDetail?: CompanyQualificationResultDetail | null;
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
@@ -149,17 +154,19 @@ export function CompanyQualificationWorkspace({
   const [page, setPage] = React.useState(1);
   const [refreshTick, setRefreshTick] = React.useState(0);
 
-  const [resultsLoading, setResultsLoading] = React.useState(Boolean(initialStatus.job?.id));
-  const [results, setResults] = React.useState<CompanyQualificationResultSummary[]>([]);
+  const [resultsLoading, setResultsLoading] = React.useState(
+    Boolean(initialStatus.job?.id) && initialResults.length === 0
+  );
+  const [results, setResults] = React.useState<CompanyQualificationResultSummary[]>(initialResults);
   const [pagination, setPagination] = React.useState({
     page: 1,
     pageSize: 20,
-    total: 0,
+    total: initialResults.length,
     totalPages: 1,
   });
 
   const [selectedDetail, setSelectedDetail] =
-    React.useState<CompanyQualificationResultDetail | null>(null);
+    React.useState<CompanyQualificationResultDetail | null>(initialDetail);
   const [detailLoading, setDetailLoading] = React.useState(false);
 
   const [processingLoop, setProcessingLoop] = React.useState(false);
@@ -373,6 +380,71 @@ export function CompanyQualificationWorkspace({
     }
   }
 
+  async function handlePauseJob() {
+    if (!statusData.job) return;
+    stopLoopRef.current = true;
+    setErrorBanner(null);
+    setActionBusy(true);
+    try {
+      const res = await fetch(
+        `/api/campaigns/${statusData.campaignId}/qualification/company/pause`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobId: statusData.job.id }),
+        }
+      );
+      const payload = (await res.json()) as {
+        ok: boolean;
+        data?: CompanyQualificationStatusData;
+        error?: { message: string };
+      };
+      if (!res.ok || !payload.ok || !payload.data) {
+        setErrorBanner(payload.error?.message ?? "Unable to pause qualification job.");
+        return;
+      }
+      setStatusData(payload.data);
+      setRefreshTick((t) => t + 1);
+    } catch {
+      setErrorBanner("Network error while pausing qualification job.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleResumeJob() {
+    if (!statusData.job) return;
+    setErrorBanner(null);
+    setActionBusy(true);
+    try {
+      const res = await fetch(
+        `/api/campaigns/${statusData.campaignId}/qualification/company/resume`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobId: statusData.job.id }),
+        }
+      );
+      const payload = (await res.json()) as {
+        ok: boolean;
+        data?: CompanyQualificationStatusData;
+        error?: { message: string };
+      };
+      if (!res.ok || !payload.ok || !payload.data || !payload.data.job) {
+        setErrorBanner(payload.error?.message ?? "Unable to resume qualification job.");
+        setActionBusy(false);
+        return;
+      }
+      setStatusData(payload.data);
+      setRefreshTick((t) => t + 1);
+      setActionBusy(false);
+      await runChunkLoop(payload.data.job.id);
+    } catch {
+      setErrorBanner("Network error while resuming qualification job.");
+      setActionBusy(false);
+    }
+  }
+
   async function handleCancelJob() {
     if (!statusData.job) return;
     stopLoopRef.current = true;
@@ -465,16 +537,32 @@ export function CompanyQualificationWorkspace({
           actions={
             <div className="flex flex-wrap items-center gap-2">
               {canResume && job && (
-                <Button size="sm" onClick={() => runChunkLoop(job.id)}>
+                <Button size="sm" onClick={handleResumeJob}>
                   <Play className="h-3.5 w-3.5" aria-hidden="true" />
                   Resume ({job.breakdown.PENDING} left)
                 </Button>
               )}
               {processingLoop && (
-                <Button variant="outline" size="sm" onClick={handleCancelJob}>
-                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                  Cancel Job
-                </Button>
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={actionBusy}
+                    onClick={handlePauseJob}
+                  >
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                    {job?.pauseRequested ? "Pausing..." : "Pause"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={actionBusy}
+                    onClick={handleCancelJob}
+                  >
+                    <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                    Cancel Job
+                  </Button>
+                </>
               )}
               {job && job.failedCompanies > 0 && !processingLoop && (
                 <Button
@@ -777,7 +865,15 @@ export function CompanyQualificationWorkspace({
                       {item.company.normalizedDomain ?? item.company.originalDomain ?? "—"}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs font-semibold text-[var(--ink-primary)]">
-                      {item.score !== null ? `${item.score}/100` : "—"}
+                      {item.fitStatus === "INSUFFICIENT_INFORMATION" ? (
+                        <span className="font-sans text-[11px] font-normal text-[var(--ink-muted)]">
+                          Not Scored
+                        </span>
+                      ) : item.score !== null ? (
+                        `${item.score}/100`
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
                     <TableCell>
                       {item.fitStatus ? (
@@ -864,10 +960,15 @@ export function CompanyQualificationWorkspace({
                     {getFitStatusBadge(selectedDetail.fitStatus).label}
                   </Badge>
                 )}
-                {selectedDetail?.score !== null && selectedDetail?.score !== undefined && (
-                  <Badge variant="neutral" className="font-mono">
-                    Score {selectedDetail.score}/100
-                  </Badge>
+                {selectedDetail?.fitStatus === "INSUFFICIENT_INFORMATION" ? (
+                  <Badge variant="neutral">Not Scored (Insufficient Data)</Badge>
+                ) : (
+                  selectedDetail?.score !== null &&
+                  selectedDetail?.score !== undefined && (
+                    <Badge variant="neutral" className="font-mono">
+                      Score {selectedDetail.score}/100
+                    </Badge>
+                  )
                 )}
                 {selectedDetail?.confidence && (
                   <Badge variant={getConfidenceBadge(selectedDetail.confidence)}>

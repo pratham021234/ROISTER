@@ -22,8 +22,20 @@ export const COMPANY_QUALIFICATION_CONFIG = {
     STRONG_FIT: { min: 75, max: 100, label: "Strong Fit" },
     POTENTIAL_FIT: { min: 45, max: 74, label: "Potential Fit" },
     POOR_FIT: { min: 0, max: 44, label: "Poor Fit" },
-    INSUFFICIENT_INFORMATION: { min: 0, max: 50, label: "Insufficient Information" },
+    INSUFFICIENT_INFORMATION: { min: null, max: null, label: "Insufficient Information" },
   },
+} as const;
+
+export const TITLE_QUALIFICATION_CONFIG = {
+  batchSize: 25,
+  concurrency: 4,
+  lockLeaseMs: 2 * 60 * 1000,
+} as const;
+
+export const POST_FIT_VALIDATION_CONFIG = {
+  batchSize: 100,
+  concurrency: 10,
+  lockLeaseMs: 2 * 60 * 1000,
 } as const;
 
 export const APP_CONFIG = {
@@ -34,4 +46,6 @@ export const APP_CONFIG = {
   processingDefaults: PROCESSING_DEFAULTS,
   aiDefaults: AI_DEFAULTS,
   companyQualification: COMPANY_QUALIFICATION_CONFIG,
+  titleQualification: TITLE_QUALIFICATION_CONFIG,
+  postFitValidation: POST_FIT_VALIDATION_CONFIG,
 } as const;

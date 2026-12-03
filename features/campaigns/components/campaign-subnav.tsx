@@ -1,8 +1,16 @@
 import Link from "next/link";
-import { FileSpreadsheet, BrainCircuit, Sparkles, Building2 } from "lucide-react";
+import {
+  FileSpreadsheet,
+  BrainCircuit,
+  Sparkles,
+  Building2,
+  UserCheck,
+  ShieldCheck,
+} from "lucide-react";
 import { cn } from "@/lib/cn";
 
-export type CampaignSubnavTab = "overview" | "intelligence" | "prompts" | "company_fit";
+export type CampaignSubnavTab =
+  "overview" | "intelligence" | "prompts" | "company_fit" | "title_fit" | "post_fit_validation";
 
 export function CampaignSubnav({
   campaignId,
@@ -40,6 +48,18 @@ export function CampaignSubnav({
       label: "Company Fit",
       href: `/campaigns/${campaignId}/qualification/company`,
       icon: Building2,
+    },
+    {
+      key: "title_fit",
+      label: "Title Fit",
+      href: `/campaigns/${campaignId}/qualification/title`,
+      icon: UserCheck,
+    },
+    {
+      key: "post_fit_validation",
+      label: "Post-Fit Checks",
+      href: `/campaigns/${campaignId}/validation`,
+      icon: ShieldCheck,
     },
   ];
 

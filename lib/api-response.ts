@@ -22,6 +22,25 @@ import { PdfValidationError } from "@/services/pdf/pdf-extractor";
 import { ImportConcurrencyError, ImportNotFoundError } from "@/services/imports/import-runner";
 import { StorageConfigurationError } from "@/services/storage";
 
+export class InvalidJsonBodyError extends Error {
+  constructor(message = "Request body must be valid JSON.") {
+    super(message);
+    this.name = "InvalidJsonBodyError";
+  }
+}
+
+export async function readOptionalJsonBody(request: Request): Promise<unknown> {
+  const text = await request.text();
+  if (text.trim().length === 0) {
+    return {};
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new InvalidJsonBodyError();
+  }
+}
+
 export function apiSuccess<T>(data: T, status = 200) {
   return NextResponse.json({ ok: true, data }, { status });
 }
@@ -49,6 +68,10 @@ export function apiError(
  * Maps domain, validation, and AI provider exceptions into safe HTTP responses.
  */
 export function handleApiError(err: unknown, context: string) {
+  if (err instanceof InvalidJsonBodyError) {
+    return apiError("INVALID_JSON", err.message, 400);
+  }
+
   if (err instanceof ZodError) {
     return apiError("VALIDATION_ERROR", "Request validation failed.", 400, formatZodErrors(err));
   }

@@ -39,6 +39,26 @@ export type CompanyFitConfidence = "HIGH" | "MEDIUM" | "LOW";
 
 export type CriterionResult = "MATCH" | "PARTIAL_MATCH" | "NO_MATCH" | "UNKNOWN";
 
+export type TitleQualificationJobStatus =
+  "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "COMPLETED_WITH_ERRORS" | "CANCELLED" | "FAILED";
+
+export type TitleQualificationItemStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+
+export type TitleFitClassification = "FIT" | "NO_FIT";
+
+export type PostFitValidationJobStatus =
+  "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "COMPLETED_WITH_ERRORS" | "CANCELLED" | "FAILED";
+
+export type PostFitValidationItemStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+
+export type PostFitOverallStatus = "PASSED" | "REJECTED" | "UNVERIFIABLE";
+
+export type PersonalEmailCheckResult =
+  "CORPORATE_EMAIL" | "PERSONAL_EMAIL_REJECTED" | "PERSONAL_DOMAIN_EXCEPTION" | "INVALID_EMAIL";
+
+export type DomainMatchCheckResult =
+  "EXACT_MATCH" | "SUBDOMAIN_MATCH" | "CROSS_TLD_MATCH" | "MISMATCH" | "UNVERIFIABLE";
+
 export type ProcessingStage =
   | "csv_import"
   | "icp_extraction"

@@ -11,6 +11,8 @@ const SEGMENT_LABELS: Record<string, string> = {
   prompts: "Prompt Studio",
   qualification: "Qualification",
   company: "Company Fit",
+  title: "Title Fit",
+  validation: "Post-Fit Checks",
 };
 
 function resolveSegmentLabel(segment: string, previousSegment?: string): string {

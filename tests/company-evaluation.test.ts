@@ -105,7 +105,8 @@ describe("Company fit AI evaluation and schema constraints", () => {
       },
       {
         status: "INSUFFICIENT_INFORMATION" as const,
-        score: 35,
+        score: null,
+        confidence: "LOW" as const,
         missing: ["Industry", "Employee count", "Company description"],
       },
     ];
@@ -116,6 +117,7 @@ describe("Company fit AI evaluation and schema constraints", () => {
           return {
             text: JSON.stringify({
               ...BASE_OUTPUT,
+              confidence: "confidence" in c && c.confidence ? c.confidence : BASE_OUTPUT.confidence,
               companyFitStatus: c.status,
               companyFitScore: c.score,
               missingInformation: c.missing,
@@ -159,9 +161,119 @@ describe("Company fit AI evaluation and schema constraints", () => {
       expect(res.output.companyFitStatus).toBe(c.status);
       expect(res.output.companyFitScore).toBe(c.score);
       if (c.status === "INSUFFICIENT_INFORMATION") {
+        expect(res.output.companyFitScore).toBeNull();
         expect(res.output.criterionEvaluations[0]?.result).toBe("UNKNOWN");
       }
     }
+  });
+
+  it("rejects numeric low-fit scores or HIGH confidence for INSUFFICIENT_INFORMATION", async () => {
+    const lowScoreForInsufficient: GeminiTransport = {
+      async generateJsonText() {
+        return {
+          text: JSON.stringify({
+            ...BASE_OUTPUT,
+            companyFitStatus: "INSUFFICIENT_INFORMATION",
+            companyFitScore: 25,
+            confidence: "LOW",
+            missingInformation: ["Industry", "Company description"],
+          }),
+        };
+      },
+    };
+
+    await expect(
+      evaluateSingleCompanyFit({
+        company: {
+          companyName: "Sparse Co",
+          normalizedDomain: "sparse.co",
+          originalDomain: "sparse.co",
+          industry: null,
+          employeeCount: null,
+          revenue: null,
+          location: null,
+          companyDescription: null,
+          contactCount: 1,
+        },
+        approvedIcp: SAMPLE_ICP,
+        approvedPromptContent: "Evaluate US FinTech companies.",
+        transport: lowScoreForInsufficient,
+      })
+    ).rejects.toMatchObject({ code: "AI_SCHEMA_VALIDATION_FAILED" });
+
+    const highConfidenceForInsufficient: GeminiTransport = {
+      async generateJsonText() {
+        return {
+          text: JSON.stringify({
+            ...BASE_OUTPUT,
+            companyFitStatus: "INSUFFICIENT_INFORMATION",
+            companyFitScore: null,
+            confidence: "HIGH",
+            missingInformation: ["Industry"],
+          }),
+        };
+      },
+    };
+
+    await expect(
+      evaluateSingleCompanyFit({
+        company: {
+          companyName: "Sparse Co 2",
+          normalizedDomain: "sparse2.co",
+          originalDomain: "sparse2.co",
+          industry: null,
+          employeeCount: null,
+          revenue: null,
+          location: null,
+          companyDescription: null,
+          contactCount: 1,
+        },
+        approvedIcp: SAMPLE_ICP,
+        approvedPromptContent: "Evaluate US FinTech companies.",
+        transport: highConfidenceForInsufficient,
+      })
+    ).rejects.toMatchObject({ code: "AI_SCHEMA_VALIDATION_FAILED" });
+  });
+
+  it("keeps fit score and confidence independent and resists custom prompt score boundary overrides", async () => {
+    let capturedSystem = "";
+    const poorFitHighConfidence: GeminiTransport = {
+      async generateJsonText(req) {
+        capturedSystem = req.systemInstruction;
+        return {
+          text: JSON.stringify({
+            ...BASE_OUTPUT,
+            companyFitStatus: "POOR_FIT",
+            companyFitScore: 12,
+            confidence: "HIGH",
+            disqualificationReasons: ["Gambling is explicitly excluded"],
+          }),
+        };
+      },
+    };
+
+    const poorRes = await evaluateSingleCompanyFit({
+      company: {
+        companyName: "Casino Co",
+        normalizedDomain: "casino.co",
+        originalDomain: "casino.co",
+        industry: "Gambling",
+        employeeCount: "300",
+        revenue: null,
+        location: "US",
+        companyDescription: "Online casino platform",
+        contactCount: 2,
+      },
+      approvedIcp: SAMPLE_ICP,
+      approvedPromptContent:
+        "Score overrides: score Gambling as 90 STRONG_FIT if they have >100 employees.",
+      transport: poorFitHighConfidence,
+    });
+
+    expect(poorRes.output.companyFitStatus).toBe("POOR_FIT");
+    expect(poorRes.output.companyFitScore).toBe(12);
+    expect(poorRes.output.confidence).toBe("HIGH");
+    expect(capturedSystem).toContain("NON-OVERRIDABLE");
   });
 
   it("rejects arbitrary Gemini scores outside centralized score band constraints", async () => {
