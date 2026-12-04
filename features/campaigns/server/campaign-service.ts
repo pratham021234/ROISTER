@@ -16,6 +16,13 @@ export class CampaignNotFoundError extends Error {
   }
 }
 
+export class LeadNotFoundError extends Error {
+  constructor(message = "Lead record not found.") {
+    super(message);
+    this.name = "LeadNotFoundError";
+  }
+}
+
 export interface CampaignListItem {
   id: string;
   name: string;
@@ -407,6 +414,237 @@ export async function listCampaignLeads(params: {
       total,
       totalPages: Math.max(1, Math.ceil(total / params.pageSize)),
     },
+  };
+}
+
+export interface CampaignLeadDecisionDetail {
+  id: string;
+  campaignId: string;
+  importJobId: string;
+  sourceRowNumber: number;
+  firstName: string | null;
+  lastName: string | null;
+  fullName: string | null;
+  jobTitle: string | null;
+  companyName: string | null;
+  companyDomain: string | null;
+  email: string | null;
+  emailNormalized: string | null;
+  industry: string | null;
+  location: string | null;
+  preprocessingStatus: LeadPreprocessingStatus;
+  rejectionReason: string | null;
+  originalData: Record<string, string>;
+  companyFit: {
+    id: string;
+    jobId: string;
+    status: string;
+    fitStatus: string | null;
+    score: number | null;
+    confidence: string | null;
+    verdict: string | null;
+    reasoningSummary: string | null;
+    keySignal: string | null;
+    evaluatedAt: string | null;
+    errorCode: string | null;
+    errorMessage: string | null;
+  } | null;
+  titleFit: {
+    id: string;
+    jobId: string;
+    status: string;
+    classification: string | null;
+    matchedDecisionMakerCategory: string | null;
+    reasoningSummary: string | null;
+    evaluatedJobTitle: string;
+    reusedFromId: string | null;
+    evaluatedAt: string | null;
+    errorCode: string | null;
+    errorMessage: string | null;
+  } | null;
+  postFitValidation: {
+    id: string;
+    jobId: string;
+    status: string;
+    overallStatus: string | null;
+    rejectionReason: string | null;
+    personalEmailResult: string | null;
+    domainMatchResult: string | null;
+    emailDomain: string | null;
+    normalizedCompanyDomain: string | null;
+    domainMatchExplanation: string | null;
+    originalPersonName: string | null;
+    cleanedPersonName: string | null;
+    personNameCleanNotes: string | null;
+    originalCompanyName: string | null;
+    cleanedCompanyName: string | null;
+    companyNameCleanNotes: string | null;
+    validatedAt: string | null;
+    errorCode: string | null;
+    errorMessage: string | null;
+  } | null;
+  finalQualification: {
+    id: string;
+    jobId: string;
+    status: string;
+    decision: string | null;
+    cleanedPersonName: string | null;
+    cleanedCompanyName: string | null;
+    companyPromptName: string;
+    companyPromptVersionNumber: number;
+    titlePromptName: string;
+    titlePromptVersionNumber: number;
+    qualifiedAt: string | null;
+    errorCode: string | null;
+    errorMessage: string | null;
+  } | null;
+}
+
+/**
+ * Loads the complete persisted qualification audit trail for a single lead
+ * without inferring or fabricating missing stage outcomes.
+ */
+export async function getCampaignLeadDecisionDetail(params: {
+  campaignId: string;
+  workspaceId: string;
+  leadId: string;
+}): Promise<CampaignLeadDecisionDetail> {
+  await requireCampaignForWorkspace(params.campaignId, params.workspaceId);
+  const db = getDb();
+
+  const lead = await db.lead.findFirst({
+    where: { id: params.leadId, campaignId: params.campaignId },
+    include: {
+      companyIdentity: {
+        include: {
+          qualifications: {
+            where: { campaignId: params.campaignId },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+          },
+        },
+      },
+      titleQuals: {
+        where: { campaignId: params.campaignId },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+      },
+      postFitVals: {
+        where: { campaignId: params.campaignId },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+      },
+      finalQualLeads: {
+        where: { campaignId: params.campaignId },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+      },
+    },
+  });
+
+  if (!lead) {
+    throw new LeadNotFoundError();
+  }
+
+  const companyQual = lead.companyIdentity?.qualifications[0] ?? null;
+  const titleQual = lead.titleQuals[0] ?? null;
+  const postFit = lead.postFitVals[0] ?? null;
+  const finalQual = lead.finalQualLeads[0] ?? null;
+
+  return {
+    id: lead.id,
+    campaignId: lead.campaignId,
+    importJobId: lead.importJobId,
+    sourceRowNumber: lead.sourceRowNumber,
+    firstName: lead.firstName,
+    lastName: lead.lastName,
+    fullName: lead.fullName,
+    jobTitle: lead.jobTitle,
+    companyName: lead.companyName,
+    companyDomain: lead.companyDomain,
+    email: lead.email,
+    emailNormalized: lead.emailNormalized,
+    industry: lead.industry,
+    location: lead.location,
+    preprocessingStatus: lead.preprocessingStatus,
+    rejectionReason: lead.rejectionReason,
+    originalData:
+      lead.originalData &&
+      typeof lead.originalData === "object" &&
+      !Array.isArray(lead.originalData)
+        ? (lead.originalData as Record<string, string>)
+        : {},
+    companyFit: companyQual
+      ? {
+          id: companyQual.id,
+          jobId: companyQual.jobId,
+          status: companyQual.status,
+          fitStatus: companyQual.fitStatus,
+          score: companyQual.score,
+          confidence: companyQual.confidence,
+          verdict: companyQual.verdict,
+          reasoningSummary: companyQual.reasoningSummary,
+          keySignal: companyQual.keySignal,
+          evaluatedAt: companyQual.evaluatedAt?.toISOString() ?? null,
+          errorCode: companyQual.errorCode,
+          errorMessage: companyQual.errorMessage,
+        }
+      : null,
+    titleFit: titleQual
+      ? {
+          id: titleQual.id,
+          jobId: titleQual.jobId,
+          status: titleQual.status,
+          classification: titleQual.classification,
+          matchedDecisionMakerCategory: titleQual.matchedDecisionMakerCategory,
+          reasoningSummary: titleQual.reasoningSummary,
+          evaluatedJobTitle: titleQual.evaluatedTitle,
+          reusedFromId: titleQual.reusedFromId,
+          evaluatedAt: titleQual.evaluatedAt?.toISOString() ?? null,
+          errorCode: titleQual.errorCode,
+          errorMessage: titleQual.errorMessage,
+        }
+      : null,
+    postFitValidation: postFit
+      ? {
+          id: postFit.id,
+          jobId: postFit.jobId,
+          status: postFit.status,
+          overallStatus: postFit.overallStatus,
+          rejectionReason: postFit.rejectionReason,
+          personalEmailResult: postFit.personalEmailResult,
+          domainMatchResult: postFit.domainMatchResult,
+          emailDomain: postFit.emailDomain,
+          normalizedCompanyDomain: postFit.normalizedCompanyDomain,
+          domainMatchExplanation: postFit.domainMatchExplanation,
+          originalPersonName: postFit.originalPersonName,
+          cleanedPersonName: postFit.cleanedPersonName,
+          personNameCleanNotes: postFit.personNameCleanNotes,
+          originalCompanyName: postFit.originalCompanyName,
+          cleanedCompanyName: postFit.cleanedCompanyName,
+          companyNameCleanNotes: postFit.companyNameCleanNotes,
+          validatedAt: postFit.validatedAt?.toISOString() ?? null,
+          errorCode: postFit.errorCode,
+          errorMessage: postFit.errorMessage,
+        }
+      : null,
+    finalQualification: finalQual
+      ? {
+          id: finalQual.id,
+          jobId: finalQual.jobId,
+          status: finalQual.status,
+          decision: finalQual.decision,
+          cleanedPersonName: finalQual.cleanedPersonName,
+          cleanedCompanyName: finalQual.cleanedCompanyName,
+          companyPromptName: finalQual.companyPromptName,
+          companyPromptVersionNumber: finalQual.companyPromptVersionNumber,
+          titlePromptName: finalQual.titlePromptName,
+          titlePromptVersionNumber: finalQual.titlePromptVersionNumber,
+          qualifiedAt: finalQual.qualifiedAt?.toISOString() ?? null,
+          errorCode: finalQual.errorCode,
+          errorMessage: finalQual.errorMessage,
+        }
+      : null,
   };
 }
 

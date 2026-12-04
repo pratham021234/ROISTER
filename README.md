@@ -25,8 +25,8 @@ Outbound sales teams frequently import thousands of raw contacts from mixed data
 ```mermaid
 flowchart TD
     UI["Next.js 16 App Router UI (Fraunces + Figtree Editorial Workspace)"]
-    API["Authenticated Workspace & Campaign API Routes (Zod Validated)"]
-    Worker["Scheduled / Cron Worker Endpoint (/api/internal/worker/tick)"]
+    API["Workspace-Scoped Campaign API Routes (Single-Workspace Mode, Zod Validated)"]
+    Worker["Scheduled / Cron Worker Endpoint (/api/internal/worker/tick, Bearer Protected)"]
     Storage["Storage Abstraction (Private Vercel Blob / Local Dev Storage)"]
     Gemini["Google Gemini 2.5 Flash (Structured JSON Schema + Tag Isolation)"]
     Postgres["Neon PostgreSQL + Prisma 7 ORM (Pool + Pooled/Direct URLs)"]
@@ -192,7 +192,8 @@ npm run build
 
 ## 9. Known Limitations & Integration Status
 
-- **Live External Credentials**: Automated tests in this repository validate orchestration, schema constraints, API routes, CSV export, and UI states using mocked Prisma DB and mocked Gemini transports. Live Neon execution, live Gemini `gemini-2.5-flash` responses, and live Vercel Blob uploads require real credentials configured at deployment time.
-- **Authentication**: `lib/auth.ts` defines the `WorkspaceSession` / `requireWorkspaceContext()` boundary (`AUTH_SECRET` reserved), defaulting requests to `"default-workspace"` until an identity provider is attached.
+- **Live External Credentials & Deployment**: Automated tests in this repository validate orchestration, schema constraints, API routes, CSV export, and UI states using mocked Prisma DB and mocked Gemini transports. Live Neon execution, live Gemini `gemini-2.5-flash` responses, live private Vercel Blob uploads, and a deployed Vercel production URL remain unverified until real credentials and Vercel authentication are configured.
+- **Authentication & Multi-Tenant Isolation**: `lib/auth.ts` defines the `WorkspaceSession` / `requireWorkspaceContext()` boundary (`AUTH_SECRET` reserved), but `getCurrentSession()` currently returns `null` so all 51 `/api/campaigns/**` endpoints execute under `"default-workspace"`. Active user authentication, login sessions, and multi-tenant isolation are not yet enabled.
+- **ICP PDF Text Extraction (No OCR)**: `services/pdf/pdf-extractor.ts` parses text-based digital PDFs using `unpdf`. Scanned or image-only PDFs are classified as `NO_TEXT_OCR_REQUIRED` because OCR is not implemented.
 - **Domain Verification Scope**: Company domain matching is deterministic without external DNS/WHOIS lookups; unrelated parent/subsidiary corporate domains or unresolvable websites are marked `MISMATCH` or `UNVERIFIABLE`.
 - **CSV Formula Injection**: Prepending `'` prevents formula execution in Excel, LibreOffice Calc, and Google Sheets while preserving text, though third-party CSV viewers vary in whether leading apostrophes remain visible.

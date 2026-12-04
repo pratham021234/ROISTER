@@ -986,6 +986,24 @@ export function FinalQualificationWorkspace({
           {selectedDetail && !detailLoading && (
             <CardContent className="space-y-6 text-xs">
               <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
+                  <p className="font-semibold text-[var(--ink-primary)]">Preprocessing Result</p>
+                  <p className="font-mono">Status: VALID · Email: {selectedDetail.email}</p>
+                </div>
+                <div className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
+                  <p className="font-semibold text-[var(--ink-primary)]">
+                    Final Qualification Decision
+                  </p>
+                  <p className="font-medium text-[var(--status-success)]">
+                    {selectedDetail.decision ?? selectedDetail.status}
+                    {selectedDetail.qualifiedAt
+                      ? ` · ${formatDateLabel(selectedDetail.qualifiedAt)}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
                   <p className="font-semibold text-[var(--ink-primary)]">
                     Original vs Cleaned Names

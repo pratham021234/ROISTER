@@ -85,16 +85,28 @@ async function SettingsRuntimeContent() {
       statusLabel: readiness.geminiConfigured ? "Configured" : "Not Set",
       badgeVariant: readiness.geminiConfigured ? "success" : "neutral",
       icon: Cpu,
-      description: "Reserved for upcoming AI prompt drafting and qualification stages.",
+      description:
+        "Required on the server for ICP profile synthesis, prompt generation/testing, and Company/Title Fit evaluation.",
+    },
+    {
+      label: "Worker / Cron Bearer Secret",
+      keyName: "WORKER_CRON_SECRET",
+      statusLabel: readiness.workerSecretConfigured ? "Configured" : "Not Set",
+      badgeVariant: readiness.workerSecretConfigured ? "success" : "warning",
+      icon: Shield,
+      description:
+        "Required Bearer token guarding GET/POST /api/internal/worker/tick (falls back to CRON_SECRET when unset).",
     },
     {
       label: "Session Auth Secret",
       keyName: "AUTH_SECRET",
-      statusLabel: readiness.authSecretConfigured ? "Configured" : "Not Enabled",
-      badgeVariant: readiness.authSecretConfigured ? "success" : "neutral",
+      statusLabel: readiness.authSecretConfigured
+        ? "Configured (Inactive)"
+        : "Single-Workspace Mode",
+      badgeVariant: "neutral",
       icon: Shield,
       description:
-        "Reserved secret for future workspace authentication (authentication is not yet active).",
+        "Reserved secret for future workspace session middleware. Requests currently resolve to the single default-workspace scope.",
     },
   ];
 
@@ -153,8 +165,8 @@ async function SettingsRuntimeContent() {
             <CardTitle>Processing Defaults</CardTitle>
           </div>
           <CardDescription>
-            Planned batch and upload targets from server configuration (not yet enforced by backend
-            workers).
+            Server-configured batch and upload limits enforced during CSV/PDF upload validation and
+            chunked qualification processing.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

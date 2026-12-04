@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { formatZodErrors } from "./validation";
-import { CampaignNotFoundError } from "@/features/campaigns/server/campaign-service";
+import {
+  CampaignNotFoundError,
+  LeadNotFoundError,
+} from "@/features/campaigns/server/campaign-service";
 import {
   IcpApprovalError,
   IcpMissingDocumentError,
@@ -78,6 +81,7 @@ export function handleApiError(err: unknown, context: string) {
 
   if (
     err instanceof CampaignNotFoundError ||
+    err instanceof LeadNotFoundError ||
     err instanceof ImportNotFoundError ||
     err instanceof PromptNotFoundError ||
     err instanceof QualificationNotFoundError
